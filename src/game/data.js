@@ -19,8 +19,11 @@ export const TOWERS = {
     levels: [
       { cost: 60,  dmg: 13, range: 7.0, rate: 1.45 },
       { cost: 70,  dmg: 23, range: 7.6, rate: 1.65 },
-      { cost: 125, dmg: 40, range: 8.6, rate: 1.95 },
     ],
+    branches: {
+      a: { id: 'sniper', name: '저격 석궁', desc: '아주 먼 적까지 닿는 강한 한 발. 갑옷을 꿰뚫어요.', cost: 140, dmg: 132, range: 12.5, rate: 0.72, pierce: true },
+      b: { id: 'gatling', name: '연발 석궁', desc: '화살을 비처럼 쏟아부어요. 무리 지은 약한 적에게 좋아요.', cost: 130, dmg: 23, range: 8.2, rate: 4.4 },
+    },
   },
   cannon: {
     name: '대포탑',
@@ -30,8 +33,11 @@ export const TOWERS = {
     levels: [
       { cost: 90,  dmg: 30, range: 7.2, rate: 0.55, splash: 2.3 },
       { cost: 100, dmg: 52, range: 7.8, rate: 0.6,  splash: 2.6 },
-      { cost: 175, dmg: 92, range: 8.8, rate: 0.66, splash: 3.1 },
     ],
+    branches: {
+      a: { id: 'siege', name: '공성포', desc: '먼 곳까지 아주 큰 폭발을 날려요. 느리지만 한 방이 커요.', cost: 190, dmg: 175, range: 10.8, rate: 0.42, splash: 3.8 },
+      b: { id: 'cluster', name: '집속포', desc: '포탄이 터지며 작은 폭탄 네 개를 흩뿌려요.', cost: 180, dmg: 74, range: 8.8, rate: 0.7, splash: 2.4, cluster: 4 },
+    },
   },
   frost: {
     name: '서리탑',
@@ -41,8 +47,11 @@ export const TOWERS = {
     levels: [
       { cost: 80,  dmg: 6,  range: 5.4, rate: 0.85, slow: 0.35, slowTime: 1.6 },
       { cost: 90,  dmg: 11, range: 6.0, rate: 0.9,  slow: 0.45, slowTime: 1.8 },
-      { cost: 150, dmg: 19, range: 6.6, rate: 1.0,  slow: 0.55, slowTime: 2.0 },
     ],
+    branches: {
+      a: { id: 'freeze', name: '빙결탑', desc: '냉기에 맞은 적이 25% 확률로 1.2초 동안 꽁꽁 얼어요 (보스 제외).', cost: 160, dmg: 22, range: 6.8, rate: 0.95, slow: 0.55, slowTime: 2.0, freeze: 0.25 },
+      b: { id: 'blizzard', name: '눈보라탑', desc: '훨씬 넓은 범위에 더 센 냉기를 퍼뜨려요.', cost: 160, dmg: 34, range: 8.6, rate: 1.1, slow: 0.45, slowTime: 1.6 },
+    },
   },
   arcane: {
     name: '비전탑',
@@ -52,12 +61,23 @@ export const TOWERS = {
     levels: [
       { cost: 120, dmg: 38,  range: 8.0, rate: 0.8,  chains: 2 },
       { cost: 130, dmg: 62,  range: 8.4, rate: 0.85, chains: 3 },
-      { cost: 205, dmg: 100, range: 9.2, rate: 0.95, chains: 5 },
     ],
+    branches: {
+      a: { id: 'storm', name: '폭풍탑', desc: '번개가 아홉 번까지 튕겨 적 무리를 휩쓸어요.', cost: 215, dmg: 82, range: 9.6, rate: 1.0, chains: 9 },
+      b: { id: 'focus', name: '집중탑', desc: '한 적만 노리는 광선. 같은 적을 계속 맞히면 피해가 최대 3배까지 커져요.', cost: 215, dmg: 150, range: 9.2, rate: 1.15, chains: 0, ramp: true },
+    },
   },
 };
 
 export const TOWER_ORDER = ['arrow', 'cannon', 'frost', 'arcane'];
+export const MAX_LEVEL = 2;
+
+// Stats for a tower level; the top level is one of two branches.
+export function tierStats(type, level, branch = 'a') {
+  const d = TOWERS[type];
+  return level < MAX_LEVEL ? d.levels[level] : d.branches[branch || 'a'];
+}
+export function tierCost(type, level, branch = 'a') { return tierStats(type, level, branch).cost; }
 export const SELL_RATE = 0.7;
 
 export const TARGET_MODES = [
@@ -74,26 +94,65 @@ export const ENEMIES = {
   bat:    { name: '박쥐',     hp: 48,  speed: 2.3, armor: 0,    reward: 8,   lives: 1,  size: 0.9, flying: true },
   ogre:   { name: '약탈자 대장', hp: 900, speed: 1.05, armor: 0.25, reward: 120, lives: 5, size: 2.4, boss: true, slowResist: 0.5 },
   king:   { name: '그림자 왕', hp: 2400, speed: 0.95, armor: 0.3, reward: 300, lives: 12, size: 3.0, boss: true, slowResist: 0.5, summons: true },
+  slime:  { name: '슬라임',   hp: 105, speed: 1.9, armor: 0,    reward: 4,   lives: 1,  size: 1.0, split: 'slimelet', desc: '쓰러지면 꼬마 슬라임 둘로 나뉘어요' },
+  slimelet: { name: '꼬마 슬라임', hp: 38, speed: 2.7, armor: 0, reward: 2,  lives: 1,  size: 0.6 },
+  shaman: { name: '주술사',   hp: 85,  speed: 2.0, armor: 0,    reward: 12,  lives: 1,  size: 1.0, shield: true, desc: '주변 적에게 보호막을 씌워요' },
+  healer: { name: '치유사',   hp: 95,  speed: 2.1, armor: 0,    reward: 12,  lives: 1,  size: 1.0, heal: true, desc: '주변 적의 체력을 회복시켜요' },
+  saboteur: { name: '방해꾼', hp: 120, speed: 2.6, armor: 0.15, reward: 14,  lives: 1,  size: 1.0, sabotage: true, desc: '가까운 포탑을 잠깐 고장 내요' },
+  golden: { name: '황금 고블린', hp: 150, speed: 3.6, armor: 0.2, reward: 110, lives: 0, size: 1.0, golden: true, desc: '잡으면 큰 골드, 놓쳐도 생명은 줄지 않아요' },
+};
+
+// Which enemies the special abilities reach and how often.
+export const ABILITY = {
+  shield: { every: 4.5, radius: 4.2, amount: 0.35, max: 6 },
+  heal: { every: 2.2, radius: 3.6, amount: 0.1 },
+  sabotage: { every: 5.5, radius: 5.0, time: 3.0 },
 };
 
 // Each wave: list of groups. delay = seconds after wave start before group begins.
 export const WAVES = [
   [{ type: 'goblin', count: 8, every: 1.1 }],
-  [{ type: 'goblin', count: 12, every: 0.85 }],
+  [{ type: 'goblin', count: 10, every: 0.9 }, { type: 'slime', count: 3, every: 1.6, delay: 5 }],
   [{ type: 'goblin', count: 8, every: 0.9 }, { type: 'wolf', count: 6, every: 0.7, delay: 6 }],
-  [{ type: 'wolf', count: 10, every: 0.6 }, { type: 'goblin', count: 10, every: 0.8, delay: 4 }],
+  [{ type: 'wolf', count: 10, every: 0.6 }, { type: 'slime', count: 5, every: 1.2, delay: 4 }, { type: 'goblin', count: 6, every: 0.8, delay: 8 }],
   [{ type: 'goblin', count: 10, every: 0.7 }, { type: 'golem', count: 3, every: 2.5, delay: 3 }, { type: 'ogre', count: 1, every: 1, delay: 12 }],
-  [{ type: 'bat', count: 8, every: 1.0 }, { type: 'goblin', count: 12, every: 0.6, delay: 3 }],
-  [{ type: 'golem', count: 5, every: 2.0 }, { type: 'wolf', count: 12, every: 0.5, delay: 5 }],
-  [{ type: 'bat', count: 12, every: 0.8 }, { type: 'wolf', count: 8, every: 0.6, delay: 2 }, { type: 'goblin', count: 14, every: 0.5, delay: 8 }],
-  [{ type: 'golem', count: 8, every: 1.6 }, { type: 'bat', count: 10, every: 0.9, delay: 6 }],
-  [{ type: 'wolf', count: 14, every: 0.45 }, { type: 'golem', count: 4, every: 2.0, delay: 4 }, { type: 'ogre', count: 2, every: 6, delay: 12 }],
-  [{ type: 'goblin', count: 28, every: 0.35 }, { type: 'bat', count: 12, every: 0.7, delay: 4 }],
-  [{ type: 'golem', count: 10, every: 1.3 }, { type: 'wolf', count: 18, every: 0.4, delay: 5 }],
-  [{ type: 'bat', count: 22, every: 0.5 }, { type: 'golem', count: 7, every: 1.6, delay: 5 }],
-  [{ type: 'wolf', count: 20, every: 0.35 }, { type: 'golem', count: 10, every: 1.2, delay: 4 }, { type: 'bat', count: 14, every: 0.6, delay: 9 }, { type: 'ogre', count: 2, every: 5, delay: 14 }],
-  [{ type: 'goblin', count: 20, every: 0.4 }, { type: 'bat', count: 12, every: 0.6, delay: 3 }, { type: 'golem', count: 8, every: 1.4, delay: 6 }, { type: 'king', count: 1, every: 1, delay: 16 }],
+  [{ type: 'bat', count: 8, every: 1.0 }, { type: 'goblin', count: 12, every: 0.6, delay: 3 }, { type: 'shaman', count: 2, every: 2.5, delay: 5 }],
+  [{ type: 'golem', count: 5, every: 2.0 }, { type: 'healer', count: 2, every: 2.5, delay: 3 }, { type: 'wolf', count: 12, every: 0.5, delay: 5 }],
+  [{ type: 'bat', count: 12, every: 0.8 }, { type: 'wolf', count: 8, every: 0.6, delay: 2 }, { type: 'saboteur', count: 3, every: 2, delay: 4 }, { type: 'goblin', count: 14, every: 0.5, delay: 8 }],
+  [{ type: 'golem', count: 8, every: 1.6 }, { type: 'shaman', count: 3, every: 2, delay: 2 }, { type: 'bat', count: 10, every: 0.9, delay: 6 }],
+  [{ type: 'wolf', count: 14, every: 0.45 }, { type: 'golem', count: 4, every: 2.0, delay: 4 }, { type: 'healer', count: 3, every: 2, delay: 6 }, { type: 'ogre', count: 2, every: 6, delay: 12 }],
+  [{ type: 'goblin', count: 24, every: 0.35 }, { type: 'slime', count: 8, every: 0.8, delay: 2 }, { type: 'bat', count: 12, every: 0.7, delay: 4 }],
+  [{ type: 'golem', count: 10, every: 1.3 }, { type: 'saboteur', count: 4, every: 1.8, delay: 3 }, { type: 'wolf', count: 18, every: 0.4, delay: 5 }],
+  [{ type: 'bat', count: 20, every: 0.5 }, { type: 'shaman', count: 4, every: 1.6, delay: 3 }, { type: 'golem', count: 7, every: 1.6, delay: 5 }, { type: 'healer', count: 3, every: 2, delay: 7 }],
+  [{ type: 'wolf', count: 20, every: 0.35 }, { type: 'golem', count: 10, every: 1.2, delay: 4 }, { type: 'saboteur', count: 3, every: 2, delay: 6 }, { type: 'bat', count: 14, every: 0.6, delay: 9 }, { type: 'ogre', count: 2, every: 5, delay: 14 }],
+  [{ type: 'goblin', count: 20, every: 0.4 }, { type: 'bat', count: 12, every: 0.6, delay: 3 }, { type: 'golem', count: 8, every: 1.4, delay: 6 }, { type: 'slime', count: 6, every: 1, delay: 8 }, { type: 'shaman', count: 3, every: 2, delay: 10 }, { type: 'king', count: 1, every: 1, delay: 16 }],
 ];
+
+// Endless mode: waves after the last campaign wave are put together from these.
+const ENDLESS_POOL = ['goblin', 'wolf', 'golem', 'bat', 'slime', 'shaman', 'healer', 'saboteur'];
+const POOL_COUNT = { goblin: 22, wolf: 18, golem: 8, bat: 14, slime: 8, shaman: 3, healer: 3, saboteur: 3 };
+const POOL_EVERY = { goblin: 0.4, wolf: 0.4, golem: 1.3, bat: 0.6, slime: 0.9, shaman: 1.8, healer: 1.8, saboteur: 1.8 };
+export function makeWave(index, rand) {
+  if (index < WAVES.length) return WAVES[index];
+  const n = index - WAVES.length;
+  const groups = [];
+  const kinds = 3 + Math.min(2, Math.floor(n / 4));
+  const pool = [...ENDLESS_POOL];
+  for (let k = 0; k < kinds; k++) {
+    const type = pool.splice(Math.floor(rand() * pool.length), 1)[0];
+    const count = Math.round(POOL_COUNT[type] * (1 + n * 0.06));
+    groups.push({ type, count, every: POOL_EVERY[type] * Math.max(0.6, 1 - n * 0.02), delay: k * 3 });
+  }
+  if (n % 5 === 4) groups.push({ type: n % 10 === 9 ? 'king' : 'ogre', count: 1 + Math.floor(n / 10), every: 5, delay: 14 });
+  return groups;
+}
+
+// Wave events: some waves come with a twist.
+export const EVENTS = {
+  storm: { name: '폭풍', desc: '적이 20% 빨라지지만, 비전탑 피해가 30% 늘어나요', icon: 'storm' },
+  gold: { name: '황금 고블린', desc: '황금 고블린이 나타나요. 잡으면 큰 골드!', icon: 'goldGoblin' },
+  fog: { name: '짙은 안개', desc: '포탑 사거리가 20% 줄지만, 처치 골드가 25% 늘어나요', icon: 'fog' },
+};
 
 export let HP_LIN = 0.38, HP_QUAD = 0.055;
 export function setHpCurve(a, b) { HP_LIN = a; HP_QUAD = b; }
@@ -157,6 +216,9 @@ export const CARDS = {
   bounty:    { name: '현상금', max: 1, rare: false, desc: '적 처치 골드 +25%.' },
   execute:   { name: '처형', max: 1, rare: true, desc: '포탑 공격을 받은 일반 적의 체력이 12% 아래면 즉시 쓰러져요.' },
   possess:   { name: '숙련된 조종사', max: 1, rare: false, desc: '포탑 탑승 시간 +5초, 재사용 시간 -40%.' },
+  thunderMeteor: { name: '천둥 유성', max: 1, rare: true, locked: 'meteor10', desc: '유성 피해 +50%, 맞은 적이 2초 동안 멈춰요.' },
+  midas:     { name: '미다스의 손', max: 1, rare: true, locked: 'golden', desc: '처치 골드 +10%, 웨이브 보너스 +50%.' },
+  ace:       { name: '하늘의 에이스', max: 1, rare: true, locked: 'pilot', desc: '탑승 중 피해가 2.5배에서 3.5배로, 특수기를 두 번 쓸 수 있어요.' },
 };
 
 // ---------- Synergies between neighbouring towers ----------
@@ -170,3 +232,18 @@ export const SYNERGIES = {
 };
 
 export const POSSESS = { duration: 12, cooldown: 40, dmg: 2.5, rate: 1.5, timeScale: 0.55 };
+
+// One special move per ride.
+export const SPECIALS = {
+  arrow: { name: '관통 화살', desc: '조준한 방향의 적을 한 줄로 모두 꿰뚫어요' },
+  cannon: { name: '거대 포탄', desc: '두 배 넓은 범위에 다섯 배 피해' },
+  frost: { name: '절대 영도', desc: '탑 주변의 적을 2.5초 동안 얼려요' },
+  arcane: { name: '천벌', desc: '하늘에서 번개 여덟 줄기가 떨어져요' },
+};
+
+// Game modes
+export const MODES = {
+  campaign: { name: '모험', desc: '15웨이브를 막고 수정을 지키세요' },
+  endless: { name: '무한', desc: '끝없이 몰려오는 적을 몇 웨이브까지 버틸까요' },
+  daily: { name: '오늘의 도전', desc: '오늘 하루 모두가 같은 섬, 같은 보상으로 겨뤄요' },
+};

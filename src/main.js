@@ -6,11 +6,12 @@ import { buildIsland } from './render/island.js';
 import { createEffects } from './render/effects.js';
 import { createView } from './render/view.js';
 import { makeThumbnails } from './render/thumbs.js';
-import { createHud } from './ui/hud.js';
+import { createHud, loadSettings } from './ui/hud.js';
 import { createAudio } from './audio.js';
 import { Game } from './game/sim.js';
-import { TOWER_ORDER, METEOR, POSSESS } from './game/data.js';
-import { worldToTile, inGrid, tileToWorld, Board, PORTAL_WORLD } from './game/map.js';
+import { TOWER_ORDER, METEOR, POSSESS, ENEMIES } from './game/data.js';
+import { worldToTile, inGrid, tileToWorld, Board } from './game/map.js';
+import { progress, submitScore, topScores } from './progress.js';
 
 const canvas = document.getElementById('c');
 await loadAssets();
@@ -22,7 +23,7 @@ const view = createView(ctx, island, fx, audio);
 const thumbs = makeThumbnails();
 
 let game = null;
-let difficulty = 'normal';
+let runOpts = { mode: 'campaign', map: 'meadow', diff: 'normal' };
 let paused = false;
 let speed = 1;
 let placing = null;       // tower type, 'meteor', 'piece:<index>' or null
@@ -98,11 +99,24 @@ const hud = createHud(thumbs, {
     if (on === audio.settings.music) audio.toggle('music');
     syncAudioUi();
   },
-  toggleAudio(key) { audio.init(); audio.toggle(key); syncAudioUi(); },
-  start(d) { audio.init(); difficulty = d; startGame(); },
+  start(sel) { audio.init(); runOpts = sel; startGame(); },
   restart() { startGame(); },
   toMenu() { toMenu(); },
-  upgrade() { if (selected && game.upgrade(selected)) hud.setSelected(selected); else audio.play('error'); },
+  upgrade(branch = 'a') { if (selected && game.upgrade(selected, branch)) hud.setSelected(selected); else audio.play('error'); },
+  special() { trySpecial(); },
+  preview(map) { if (!game) view.attach(null, new Board(map)); },
+  audioSettings() {
+    const a = audio.settings;
+    return { sfx: a.sfxVol, music: a.musicVol, sfxOn: a.sfx, musicOn: a.music };
+  },
+  volume(key, v) {
+    audio.init();
+    audio.setVolume(key + 'Vol', v);
+    if (v === 0 && audio.settings[key]) audio.toggle(key);
+    syncAudioUi();
+  },
+  applySettings(s) { applySettings(s); },
+  loadRanks() { return topScores(); },
   sell() { if (selected) { game.sell(selected); setSelected(null); } },
   mode(m) { if (selected) { selected.mode = m; hud.setSelected(selected); audio.play('click'); } },
   deselect() { setSelected(null); },
@@ -119,9 +133,21 @@ function selectPiece(i) {
 
 function syncAudioUi() {
   hud.setSound(audio.settings.sfx || audio.settings.music);
-  hud.setAudioOptions(audio.settings);
 }
 syncAudioUi();
+
+function applySettings(s) {
+  ctx.setQuality(s.quality);
+  ctx.setShake(s.shake);
+  view.setNumbers(s.numbers);
+}
+applySettings(loadSettings());
+
+// Today's challenge: its island and starting blessing, read from a throwaway run.
+{
+  const probe = new Game({ mode: 'daily' });
+  hud.setDaily({ map: probe.mapId, card: probe.dailyCard });
+}
 
 function setSelected(t) {
   selected = t;
@@ -189,9 +215,13 @@ function resetCamera() {
 
 function startGame() {
   endPossessCamera(true);
-  game = new Game(difficulty);
+  endCine(true);
+  game = new Game({ difficulty: runOpts.diff, map: runOpts.map, mode: runOpts.mode, unlocked: progress.unlockedSet() });
   view.attach(game);
-  hud.attach(game);
+  hud.attach(game, { tutorial: !progress.tutorialDone() && game.mode === 'campaign' });
+  hitStop = 0;
+  menuOffset(false);
+  bossSeen.clear();
   paused = false;
   speed = 1;
   gameTime = 0;
@@ -205,10 +235,22 @@ function startGame() {
   audio.play('draft');
 }
 
+// On wide screens, shift the menu's picture right so the island sits beside the command column.
+function menuOffset(on) {
+  const w = innerWidth, h = innerHeight;
+  if (on && w > 760) ctx.camera.setViewOffset(w, h, -Math.min(260, w * 0.2), 0, w, h);
+  else ctx.camera.clearViewOffset();
+  ctx.camera.updateProjectionMatrix();
+}
+addEventListener('resize', () => menuOffset(!game));
+
 function toMenu() {
   endPossessCamera(true);
+  endCine(true);
   game = null;
-  view.attach(null, new Board());
+  view.attach(null, new Board(hud.menuSelection().map));
+  ctx.setTimeOfDay(0.08);
+  menuOffset(true);
   hud.attach(null);
   paused = false;
   cancelPlacing();
@@ -304,6 +346,7 @@ function endPointer(e) {
   const quick = performance.now() - d.t < 600;
   if (P.on) {
     if (!moved && d.button === 0 && !d.fired) possessFire(e);
+    else if (!moved && d.button === 2) { P.cursor = { x: e.clientX, y: e.clientY }; trySpecial(); }
     return;
   }
   if (moved || !quick) return;
@@ -410,7 +453,7 @@ function startPossessCamera(t) {
   ctx.controls.autoRotate = false;
   ctx.manual = true;
   // Face the nearest enemy, or else the stretch of route closest to the tower.
-  let tx = PORTAL_WORLD.x, tz = PORTAL_WORLD.z, bd = Infinity;
+  let tx = game.board.portalWorld.x, tz = game.board.portalWorld.z, bd = Infinity;
   for (const e of game.enemies) {
     const d = Math.hypot(e.pos.x - tw.x, e.pos.z - tw.z);
     if (d < bd) { bd = d; tx = e.pos.x; tz = e.pos.z; }
@@ -430,7 +473,7 @@ function startPossessCamera(t) {
   reachRing.scale.set(r, 1, r);
   reachRing.position.x = tw.x; reachRing.position.z = tw.z;
   reachRing.visible = true;
-  hud.setPossess(true, touchMode ? '탭해서 쏘기 · 드래그로 둘러보기' : '클릭해서 쏘기 (누르고 있으면 연사) · 드래그나 A/D로 둘러보기 · Esc로 내리기');
+  hud.setPossess(true, touchMode ? '탭해서 쏘기 · 드래그로 둘러보기 · 왼쪽 위 버튼으로 특수기' : '클릭해서 쏘기 (누르고 있으면 연사) · 우클릭이나 E로 특수기 · 드래그나 A/D로 둘러보기 · Esc로 내리기');
   canvas.style.cursor = touchMode ? '' : 'none';
   audio.play('possess');
 }
@@ -544,6 +587,15 @@ function possessFire(e, silent = false) {
   return ok || silent;
 }
 
+function trySpecial() {
+  if (!game || !game.possessed || paused || P.leaving || P.blend < 0.6) return;
+  resolveAim();
+  const t = P.tower;
+  // With nothing under the crosshair, aim straight ahead.
+  const aimAt = P.aimPoint || { x: t.x + Math.sin(P.yaw) * 6, z: t.z + Math.cos(P.yaw) * 6 };
+  if (!game.manualSpecial(aimAt)) audio.play('error');
+}
+
 for (const [id, dir] of [['pzLeft', -1], ['pzRight', 1]]) {
   const b = document.getElementById(id);
   b.addEventListener('pointerdown', (e) => { e.preventDefault(); P.turn = dir; });
@@ -559,7 +611,8 @@ addEventListener('keyup', (e) => {
   if (P.on) P.turn = (held.has('a') || held.has('arrowleft') ? -1 : 0) + (held.has('d') || held.has('arrowright') ? 1 : 0);
 });
 addEventListener('keydown', (e) => {
-  if (!game) return;
+  if (e.key === 'Escape' && hud.sheetOpen()) { hud.closeSheet(); return; }
+  if (!game || hud.sheetOpen()) return;
   const k = e.key.toLowerCase();
   if (P.on && ['a', 'd', 'arrowleft', 'arrowright'].includes(k)) {
     held.add(k);
@@ -582,7 +635,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (paused || game.state !== 'playing') return;
-  if (game.possessed) { if (k === 't') game.unpossess(); return; }
+  if (game.possessed) { if (k === 't') game.unpossess(); else if (k === 'e') trySpecial(); return; }
   const idx = ['1', '2', '3', '4'].indexOf(k);
   const pidx = ['5', '6', '7'].indexOf(k);
   if (idx >= 0) document.querySelector(`.card[data-type="${TOWER_ORDER[idx]}"]`).click();
@@ -609,13 +662,24 @@ function frame(now) {
   if (game) {
     const playing = game.state === 'playing';
     // Possession slows the world down; the possession timer runs on real time.
-    const slow = game.possessed ? POSSESS.timeScale : 1;
+    let slow = game.possessed ? POSSESS.timeScale : 1;
+    // Hit-stop: a heartbeat of near-freeze on the biggest blows.
+    if (hitStop > 0) { hitStop -= dt; slow *= 0.06; }
+    if (cine.on) slow *= cine.k > 0.5 ? 0.25 : 1;
     vdt = paused ? 0 : dt * (playing ? speed * slow : 1);
     if (!paused) game.tickPossess(dt);
     if (playing && !paused) game.update(vdt);
     gameTime += vdt;
     for (const ev of game.events) {
-      if (ev.t === 'possess') startPossessCamera(ev.tower);
+      if (ev.t === 'spawn' && ev.enemy.def.boss && !bossSeen.has(ev.enemy.wave)) {
+        bossSeen.add(ev.enemy.wave);
+        hud.bossIntro(ev.enemy.type);
+        audio.play('bossIntro');
+        if (!game.possessed) startCine(ev.enemy);
+      } else if (ev.t === 'death' && ev.enemy.def.boss) { hitStop = Math.max(hitStop, 0.14); ctx.addShake(0.9); }
+      else if (ev.t === 'meteorImpact') hitStop = Math.max(hitStop, 0.07);
+      else if (ev.t === 'special') hitStop = Math.max(hitStop, 0.09);
+      else if (ev.t === 'possess') { endCine(false); startPossessCamera(ev.tower); }
       else if (ev.t === 'unpossess') endPossessCamera();
       else if (ev.t === 'tooFar') hud.toast('너무 멀어요', '', 700);
       else if (ev.t === 'draft' && placing) cancelPlacing();
@@ -632,14 +696,70 @@ function frame(now) {
       setSelected(null);
       audio.play(game.state === 'won' ? 'win' : 'lose');
       const g = game;
-      setTimeout(() => { if (game === g) hud.showEnd(g); }, 1600);
+      const earned = progress.commit(g);
+      submitScore(g);
+      setTimeout(() => { if (game === g) { hud.showEnd(g, earned); if (earned.length) audio.play('achieve'); } }, 1600);
     }
     hud.update();
+    ctx.setTimeOfDay(dayPhase(game));
   }
+  island.setTime(ctx.timeOfDay);
+  updateCine(dt);
   updatePossessCamera(dt);
   fx.update(vdt, () => {});
   island.update(time, dt);
   ctx.render(dt);
+}
+
+// Afternoon at the start, sunset mid-run, night for the last boss. Endless cycles every 20 waves.
+function dayPhase(g) {
+  const w = Math.max(0, g.waveIndex + (g.spawners.length || g.enemies.length ? 0.5 : 0));
+  if (g.totalWaves === Infinity) return 0.5 - 0.5 * Math.cos((w / 20) * Math.PI * 2);
+  return Math.min(1, w / (g.totalWaves - 1));
+}
+
+// ---------- Boss cut-in ----------
+// The camera swings over to the boss as it comes out of the portal, then back.
+let hitStop = 0;
+const bossSeen = new Set();
+const cine = { on: false, t: 0, enemy: null, k: 0, pos: new THREE.Vector3(), target: new THREE.Vector3() };
+const CINE_IN = 0.6, CINE_HOLD = 1.5, CINE_OUT = 0.7;
+function startCine(enemy) {
+  if (cine.on) return;
+  cine.on = true; cine.t = 0; cine.enemy = enemy; cine.k = 0;
+  document.body.classList.add('cine');
+  cine.pos.copy(ctx.camera.position);
+  cine.target.copy(ctx.controls.target);
+  ctx.manual = true;
+  ctx.controls.enabled = false;
+  ctx.controls.autoRotate = false;
+}
+function endCine(instant) {
+  if (!cine.on) return;
+  cine.on = false;
+  document.body.classList.remove('cine');
+  if (instant || P.on) {
+    if (!P.on) { ctx.camera.position.copy(cine.pos); ctx.controls.target.copy(cine.target); }
+  } else { ctx.camera.position.copy(cine.pos); ctx.controls.target.copy(cine.target); }
+  if (!P.on) { ctx.manual = false; ctx.controls.enabled = true; ctx.controls.update(); }
+}
+const cineEye = new THREE.Vector3(), cineLook = new THREE.Vector3();
+function updateCine(dt) {
+  if (!cine.on) return;
+  cine.t += dt;
+  const T = cine.t;
+  const k = T < CINE_IN ? ease(T / CINE_IN) : T < CINE_IN + CINE_HOLD ? 1 : ease(Math.max(0, 1 - (T - CINE_IN - CINE_HOLD) / CINE_OUT));
+  cine.k = k;
+  const e = cine.enemy;
+  const bx = e.pos.x, bz = e.pos.z;
+  // A low three-quarter view in front of the boss, looking back at it.
+  const dir = new THREE.Vector3(cine.pos.x - bx, 0, cine.pos.z - bz).normalize();
+  cineEye.set(bx + dir.x * 13, 8.5, bz + dir.z * 13);
+  cineLook.set(bx, 1.6, bz);
+  ctx.camera.position.lerpVectors(cine.pos, cineEye, k);
+  const tg = new THREE.Vector3().lerpVectors(cine.target, cineLook, k);
+  ctx.camera.lookAt(tg);
+  if (T >= CINE_IN + CINE_HOLD + CINE_OUT) endCine(false);
 }
 
 // Boot: show the menu once the first frame is ready.
@@ -652,7 +772,9 @@ requestAnimationFrame((t) => {
 
 // Expose a tiny hook for automated checks.
 window.__skyisle = {
-  get game() { return game; }, start: (d = 'normal') => { difficulty = d; startGame(); },
+  get game() { return game; },
+  start: (o = 'normal') => { runOpts = typeof o === 'string' ? { mode: 'campaign', map: 'meadow', diff: o } : { mode: 'campaign', map: 'meadow', diff: 'normal', ...o }; startGame(); },
+  hud, progress, cine,
   tileToWorld, ctx, possessState: P,
   screenOf(c, r, y = 0) {
     const w = tileToWorld(c, r);

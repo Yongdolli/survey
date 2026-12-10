@@ -35,14 +35,19 @@ export function makeThumbnails() {
   }
 
   const tower = {};
-  for (const type of ['arrow', 'cannon', 'frost', 'arcane']) {
-    const p = buildTower(type, 1);
+  const towerShot = (type, level, branch) => {
+    const p = buildTower(type, level, branch);
     if (p.head) p.head.rotation.y = 0.9;
     const box = new THREE.Box3().setFromObject(p.group);
-    tower[type] = shot(p.group, box.max.y);
+    return shot(p.group, box.max.y);
+  };
+  for (const type of ['arrow', 'cannon', 'frost', 'arcane']) {
+    tower[type] = towerShot(type, 1);
+    // Portraits of the two top-level branches, keyed like "arrow:a".
+    for (const b of ['a', 'b']) tower[`${type}:${b}`] = towerShot(type, 2, b);
   }
   const enemy = {};
-  for (const type of ['goblin', 'wolf', 'golem', 'bat', 'ogre', 'king']) {
+  for (const type of ['goblin', 'wolf', 'golem', 'bat', 'ogre', 'king', 'slime', 'slimelet', 'shaman', 'healer', 'saboteur', 'golden']) {
     const m = buildEnemy(type);
     if (type === 'bat') m.body.position.y = 0.5;
     if (m.mixer) { m.actions.walk.stop(); m.actions.idle.play(); m.mixer.update(0.3); }

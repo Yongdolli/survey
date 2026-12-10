@@ -5,9 +5,6 @@ import { TILE } from './data.js';
 
 export const GRID_W = 19;
 export const GRID_H = 13;
-export const PORTAL = { c: 0, r: 6 };
-export const CRYSTAL = { c: GRID_W - 1, r: 6 };
-
 export const FEATURES = {
   forest: { name: '숲', desc: '설치도 통행도 안 되는 자연 벽이에요' },
   swamp: { name: '늪', desc: '지나가는 적이 35% 느려져요' },
@@ -71,59 +68,112 @@ export class Polyline {
   }
 }
 
-// Straight-ish flight line for flying enemies.
-const pw = tileToWorld(PORTAL.c, PORTAL.r), cw = tileToWorld(CRYSTAL.c, CRYSTAL.r);
-const flyPts = [];
-for (let i = 0; i <= 14; i++) {
-  const t = i / 14;
-  flyPts.push({ x: pw.x - 2 + (cw.x - pw.x + 2) * t, z: pw.z + (cw.z - pw.z) * t - Math.sin(t * Math.PI) * 7 });
-}
-export const AIR_PATH = new Polyline(flyPts);
-export const PORTAL_WORLD = pw;
-export const CRYSTAL_WORLD = cw;
+// Maps: P is the portal, C the crystal, L land, F forest, V crystal vein, S swamp, W wind.
+export const MAPS = {
+  meadow: {
+    name: '초원 회랑', desc: '곧게 뻗은 길. 처음 시작하기 좋아요',
+    rows: [
+      '...................',
+      '...................',
+      '...................',
+      '...LLL.......LLL...',
+      '..LLVL.......LLLL..',
+      'LLLLLLLFLLLLLLLLLLL',
+      'PLLLLLLLLLLLLLLFLLC',
+      'LLLLLLLLLSLLFLLLLLL',
+      '.......LLLL........',
+      '........LL.........',
+      '...................',
+      '...................',
+      '...................',
+    ],
+  },
+  fork: {
+    name: '갈래 섬', desc: '호수를 사이에 두고 길이 두 갈래로 갈려요',
+    unlock: 'reach5',
+    rows: [
+      '...................',
+      '...................',
+      '.LLLLLLLLLLLLLL....',
+      'PLLLLFLLLLLLLLLL...',
+      'LLL.....V....LLLL..',
+      '.LL..........LLLL..',
+      '.LLS.........FLLL..',
+      '.LLL.........LLLL..',
+      '.LLLLLLLLLLLLLLLLLL',
+      '.LLLLLLLFLLLLLLLLLC',
+      '..........L.....LLL',
+      '...................',
+      '...................',
+    ],
+  },
+  crescent: {
+    name: '초승달 섬', desc: '비스듬히 휘어 오르는 좁은 띠. 미로를 만들기 까다로워요',
+    unlock: 'firstWin',
+    rows: [
+      '...................',
+      '..............LLLL.',
+      '.............LLLLLC',
+      '...........LLLLLLLL',
+      '..........LLLLF....',
+      '.........LLLLLW....',
+      '........LLLLL......',
+      '...LLLLLLLLLV......',
+      '..LLLLLLFLLL.......',
+      'LLLLLLLLLL.........',
+      'PLLLLLSLLL.........',
+      'LLLLLL.............',
+      '...................',
+    ],
+  },
+};
+export const MAP_ORDER = ['meadow', 'fork', 'crescent'];
 
-// Starting land: a corridor between portal and crystal with a few bulges.
-const START_LAND = [
-  '...................',
-  '...................',
-  '...................',
-  '...LLL.......LLL...',
-  '..LLVL.......LLLL..',
-  'LLLLLLLFLLLLLLLLLLL',
-  'PLLLLLLLLLLLLLLFLLC',
-  'LLLLLLLLLSLLFLLLLLL',
-  '.......LLLL........',
-  '........LL.........',
-  '...................',
-  '...................',
-  '...................',
-];
+function flightPath(pw, cw) {
+  const pts = [];
+  const dx = cw.x - pw.x + 2, dz = cw.z - pw.z;
+  const len = Math.hypot(dx, dz);
+  // Bow the line sideways so flyers cross open sky.
+  const nx = -dz / len, nz = dx / len;
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    const bow = Math.sin(t * Math.PI) * 7;
+    pts.push({ x: pw.x - 2 + dx * t + nx * bow, z: pw.z + dz * t + nz * bow });
+  }
+  return new Polyline(pts);
+}
 
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
 export class Board {
-  constructor() {
+  constructor(mapId = 'meadow') {
+    this.mapId = MAPS[mapId] ? mapId : 'meadow';
     this.land = new Uint8Array(GRID_W * GRID_H);
     this.feat = new Array(GRID_W * GRID_H).fill(null);
     this.block = new Uint8Array(GRID_W * GRID_H);
     this.dist = new Int16Array(GRID_W * GRID_H);
     this.born = new Float32Array(GRID_W * GRID_H); // time a cell appeared (for rise animation)
     this.version = 0;
-    START_LAND.forEach((row, r) => {
+    MAPS[this.mapId].rows.forEach((row, r) => {
       [...row].forEach((ch, c) => {
         if (ch === '.') return;
         const i = this.idx(c, r);
         this.land[i] = 1;
+        if (ch === 'P') this.portal = { c, r };
+        if (ch === 'C') this.crystal = { c, r };
         this.feat[i] = { F: 'forest', V: 'vein', S: 'swamp', W: 'wind' }[ch] || null;
       });
     });
+    this.portalWorld = tileToWorld(this.portal.c, this.portal.r);
+    this.crystalWorld = tileToWorld(this.crystal.c, this.crystal.r);
+    this.airPath = flightPath(this.portalWorld, this.crystalWorld);
     this.computeFlow();
   }
 
   idx(c, r) { return r * GRID_W + c; }
   isLand(c, r) { return inGrid(c, r) && this.land[this.idx(c, r)] === 1; }
   feature(c, r) { return inGrid(c, r) ? this.feat[this.idx(c, r)] : null; }
-  isSpecial(c, r) { return (c === PORTAL.c && r === PORTAL.r) || (c === CRYSTAL.c && r === CRYSTAL.r); }
+  isSpecial(c, r) { return (c === this.portal.c && r === this.portal.r) || (c === this.crystal.c && r === this.crystal.r); }
 
   walkable(c, r, extraBlock = -1) {
     if (!inGrid(c, r)) return false;
@@ -133,7 +183,7 @@ export class Board {
 
   bfs(extraBlock = -1, out = this.dist) {
     out.fill(-1);
-    const q = [this.idx(CRYSTAL.c, CRYSTAL.r)];
+    const q = [this.idx(this.crystal.c, this.crystal.r)];
     out[q[0]] = 0;
     for (let h = 0; h < q.length; h++) {
       const i = q[h];
@@ -154,10 +204,10 @@ export class Board {
     this.bfs();
     // Route from the portal for previews and the balance bot.
     this.route = [];
-    let c = PORTAL.c, r = PORTAL.r, pd = [1, 0];
+    let c = this.portal.c, r = this.portal.r, pd = [1, 0];
     if (this.dist[this.idx(c, r)] < 0) { this.routeLen = Infinity; this.version++; return; }
     this.route.push({ c, r });
-    while (!(c === CRYSTAL.c && r === CRYSTAL.r)) {
+    while (!(c === this.crystal.c && r === this.crystal.r)) {
       const n = this.nextStep(c, r, pd);
       if (!n) break;
       pd = [n.c - c, n.r - r];
@@ -187,7 +237,7 @@ export class Board {
   staysConnected(c, r, cells = []) {
     const tmp = new Int16Array(GRID_W * GRID_H);
     this.bfs(this.idx(c, r), tmp);
-    if (tmp[this.idx(PORTAL.c, PORTAL.r)] < 0) return false;
+    if (tmp[this.idx(this.portal.c, this.portal.r)] < 0) return false;
     for (const k of cells) if (k !== this.idx(c, r) && tmp[k] < 0) return false;
     return true;
   }
@@ -195,7 +245,7 @@ export class Board {
   routeLengthIfBlocked(c, r) {
     const tmp = new Int16Array(GRID_W * GRID_H);
     this.bfs(this.idx(c, r), tmp);
-    return tmp[this.idx(PORTAL.c, PORTAL.r)];
+    return tmp[this.idx(this.portal.c, this.portal.r)];
   }
 
   pieceCells(piece, c, r, rot) {

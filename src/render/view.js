@@ -1,11 +1,11 @@
 // Keeps the 3D scene in step with the game simulation and turns game events into effects.
 import * as THREE from 'three';
-import { buildTower, animateTower, buildEnemy, animateEnemy } from './models.js';
+import { buildTower, animateTower, buildEnemy, animateEnemy, buildScaffold } from './models.js';
 import { TOWERS, TILE } from '../game/data.js';
-import { tileToWorld, PORTAL_WORLD } from '../game/map.js';
+import { tileToWorld } from '../game/map.js';
 
-const ENEMY_SCALE = { goblin: 1.25, wolf: 1.3, golem: 1.15, bat: 1.35, ogre: 1.45, king: 1.5 };
-const DEATH_COLOR = { goblin: '#7fc95a', wolf: '#8a8cff', golem: '#b5aea4', bat: '#a86bff', ogre: '#ff8a5a', king: '#e06bff' };
+const ENEMY_SCALE = { goblin: 1.25, wolf: 1.3, golem: 1.15, bat: 1.35, ogre: 1.45, king: 1.5, slime: 1.1, slimelet: 1.1, shaman: 1.2, healer: 1.2, saboteur: 1.2, golden: 1.25 };
+const DEATH_COLOR = { goblin: '#7fc95a', wolf: '#8a8cff', golem: '#b5aea4', bat: '#a86bff', ogre: '#ff8a5a', king: '#e06bff', slime: '#8fff6a', slimelet: '#8fff6a', shaman: '#7fe9ff', healer: '#8aff9a', saboteur: '#ff8a4a', golden: '#ffd84a' };
 const SYN_COLOR = { shatter: '#9fe2ff', iceArrow: '#bff4ff', volley: '#ffd76a', resonance: '#e9a6ff' };
 
 export function createView(ctx, island, fx, audio) {
@@ -13,6 +13,7 @@ export function createView(ctx, island, fx, audio) {
   const towers = new Map();
   const enemies = new Map();
   let game = null;
+  const opts = { numbers: true };
 
   // ---- HP bars ----
   const barGeo = new THREE.PlaneGeometry(1, 0.13);
@@ -38,7 +39,7 @@ export function createView(ctx, island, fx, audio) {
   scene.add(dots);
   let routePts = [], routeLen = 0, routeVersion = -1;
   function rebuildRoute(board) {
-    routePts = [{ x: PORTAL_WORLD.x - 2.2, z: PORTAL_WORLD.z }, ...board.route.map((p) => tileToWorld(p.c, p.r))];
+    routePts = [{ x: board.portalWorld.x - 2.2, z: board.portalWorld.z }, ...board.route.map((p) => tileToWorld(p.c, p.r))];
     routeLen = 0;
     for (let i = 1; i < routePts.length; i++) routeLen += Math.hypot(routePts[i].x - routePts[i - 1].x, routePts[i].z - routePts[i - 1].z);
     routeVersion = board.version;
@@ -195,8 +196,16 @@ export function createView(ctx, island, fx, audio) {
 
   // ---- Towers ----
   const selGeo = new THREE.RingGeometry(1.0, 1.15, 32).rotateX(-Math.PI / 2);
+  const BUILD_TIME = 0.75;
+  function startScaffold(o, level) {
+    if (o.scaffold) o.holder.remove(o.scaffold);
+    o.scaffold = buildScaffold(level + 1);
+    o.scaffold.rotation.y = Math.PI / 4;
+    o.holder.add(o.scaffold);
+    o.build = 0;
+  }
   function addTower(t) {
-    const parts = buildTower(t.type, t.level);
+    const parts = buildTower(t.type, t.level, t.branch);
     const holder = new THREE.Group();
     holder.position.set(t.x, 0, t.z);
     holder.add(parts.group);
@@ -205,7 +214,8 @@ export function createView(ctx, island, fx, audio) {
     sel.visible = false;
     holder.add(sel);
     scene.add(holder);
-    const o = { parts, holder, sel, pop: 0 };
+    const o = { parts, holder, sel, build: 1, scaffold: null };
+    startScaffold(o, 0);
     towers.set(t.id, o);
     return o;
   }
@@ -215,10 +225,31 @@ export function createView(ctx, island, fx, audio) {
     if (!o) return;
     const yaw = o.parts.head ? o.parts.head.rotation.y : 0;
     o.holder.remove(o.parts.group);
-    o.parts = buildTower(t.type, t.level);
+    o.parts = buildTower(t.type, t.level, t.branch);
     if (o.parts.head) o.parts.head.rotation.y = yaw;
     o.holder.add(o.parts.group);
-    o.pop = 0;
+    startScaffold(o, t.level);
+  }
+
+  // Towers rise out of their scaffolding, then the scaffold drops away.
+  function animateBuild(o, dt) {
+    if (o.build >= 1.6) return;
+    o.build += dt / BUILD_TIME;
+    const k = Math.min(1, o.build);
+    const e = 1 - Math.pow(1 - k, 3);
+    o.parts.group.position.y = (e - 1) * 2.2;
+    o.parts.group.scale.set(0.85 + 0.15 * e, Math.max(0.01, e), 0.85 + 0.15 * e);
+    if (o.scaffold) {
+      const out = Math.max(0, o.build - 1) / 0.6;
+      o.scaffold.position.y = -out * out * 4;
+      o.scaffold.scale.setScalar(1 - out * 0.3);
+      if (o.build >= 1.6) { o.holder.remove(o.scaffold); o.scaffold = null; o.parts.group.scale.setScalar(1); o.parts.group.position.y = 0; }
+    }
+    if (k >= 1 && !o.landed) {
+      o.landed = true;
+      fx.burst(fx.softP, { x: o.holder.position.x, y: 0.3, z: o.holder.position.z }, 10, { color: fx.C('#e6d3b3'), speed: 2.5, size: 0.6, life: 0.6, up: 0.3, grow: 1.4, alpha: 0.7 });
+    }
+    if (o.build < 1) o.landed = false;
   }
 
   function removeTower(t) {
@@ -236,14 +267,26 @@ export function createView(ctx, island, fx, audio) {
     scene.add(bar.g);
     m.group.position.set(e.pos.x, e.pos.y, e.pos.z);
     m.group.rotation.y = Math.atan2(e.dir.x, e.dir.z);
-    const o = { m, bar, spawnT: 0, scale: ENEMY_SCALE[e.type] };
+    const o = { m, bar, spawnT: 0, scale: ENEMY_SCALE[e.type], lastHp: e.hp, acc: 0, accT: 0 };
     enemies.set(e.id, o);
     return o;
+  }
+
+  // Shield bubble shared geometry; each enemy gets its own material when shielded.
+  const bubbleGeo = new THREE.IcosahedronGeometry(1, 2);
+  function bubbleFor(o) {
+    if (!o.bubble) {
+      o.bubble = new THREE.Mesh(bubbleGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.4, 2.2), transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false }));
+      o.bubble.renderOrder = 7;
+      scene.add(o.bubble);
+    }
+    return o.bubble;
   }
 
   function removeEnemy(e) {
     const o = enemies.get(e.id);
     if (!o) return;
+    if (o.bubble) { scene.remove(o.bubble); o.bubble.material.dispose(); }
     scene.remove(o.m.group);
     scene.remove(o.bar.g);
     o.bar.fg.material.dispose();
@@ -256,6 +299,7 @@ export function createView(ctx, island, fx, audio) {
   function startDying(e) {
     const o = enemies.get(e.id);
     if (!o || !o.m.actions || !o.m.actions.die) return false;
+    if (o.bubble) { scene.remove(o.bubble); o.bubble.material.dispose(); }
     scene.remove(o.bar.g);
     o.bar.fg.material.dispose();
     enemies.delete(e.id);
@@ -342,6 +386,7 @@ export function createView(ctx, island, fx, audio) {
       }
       case 'shoot': {
         fx.addProjectile(ev.projectile);
+        if (ev.bomblet) break;
         const mp = muzzleWorld(ev.tower);
         if (ev.projectile.kind === 'shell') {
           fx.burst(fx.glowP, mp, 10, { color: fx.C('#ffb04a', 2.5), speed: 3, size: 0.4, life: 0.25, up: 1 });
@@ -355,6 +400,13 @@ export function createView(ctx, island, fx, audio) {
       case 'execute': fx.floatText({ x: ev.enemy.pos.x, y: ev.enemy.pos.y + 2.2, z: ev.enemy.pos.z }, '처형!', 'crit'); break;
       case 'explode': {
         const p = { x: ev.pos.x, y: 0.4, z: ev.pos.z };
+        if (ev.small) {
+          fx.burst(fx.glowP, p, 10, { color: fx.C('#ff8a2a', 2.5), color2: fx.C('#ffd25a', 2.5), speed: 4, size: 0.35, life: 0.35, up: 1, gravity: 4 });
+          fx.ring(p, ev.radius, '#ffb062', 0.3);
+          audio.play('pop');
+          break;
+        }
+        if (ev.big) { addShake(0.6); fx.ring(p, ev.radius * 1.2, '#ffffff', 0.5); fx.burst(fx.glowP, p, 50, { color: fx.C('#ff6a1a', 3), speed: 10, size: 0.7, life: 0.6, up: 1, gravity: 5 }); }
         fx.burst(fx.glowP, p, 26, { color: fx.C('#ff8a2a', 2.5), color2: fx.C('#ffd25a', 2.5), speed: 6, size: 0.5, life: 0.45, up: 1, gravity: 4 });
         fx.burst(fx.softP, p, 14, { color: fx.C('#8d8378'), speed: 2.5, size: 0.9, life: 1.0, up: 0.8, grow: 2, alpha: 0.7 });
         fx.burst(fx.softP, p, 10, { color: fx.C('#5c4a3a'), speed: 6, size: 0.18, life: 0.8, up: 1.5, gravity: 14, drag: 0.5 });
@@ -431,6 +483,68 @@ export function createView(ctx, island, fx, audio) {
         break;
       }
       case 'manualShot': addShake(ev.tower.type === 'cannon' ? 0.25 : 0.08); break;
+      case 'beam': {
+        const mp = muzzleWorld(ev.tower);
+        const e = ev.target;
+        fx.beam(mp, { x: e.pos.x, y: e.pos.y + e.def.size * 0.6, z: e.pos.z }, ev.power);
+        audio.play('beam');
+        break;
+      }
+      case 'shield': {
+        const p = ev.enemy.pos;
+        fx.ring({ x: p.x, z: p.z }, 4.2, '#6fd8ff', 0.5);
+        for (const t of ev.targets) fx.burst(fx.glowP, { x: t.pos.x, y: t.pos.y + 0.8, z: t.pos.z }, 6, { color: fx.C('#8fe6ff', 2), speed: 1.5, size: 0.25, life: 0.5, up: 1 });
+        audio.play('shield');
+        break;
+      }
+      case 'shieldBreak': {
+        const p = ev.enemy.pos;
+        fx.burst(fx.glowP, { x: p.x, y: p.y + 0.8, z: p.z }, 14, { color: fx.C('#8fe6ff', 2.2), speed: 4, size: 0.22, life: 0.35, up: 0.8 });
+        break;
+      }
+      case 'heal': {
+        const p = ev.enemy.pos;
+        fx.ring({ x: p.x, z: p.z }, 3.6, '#6aff8a', 0.5);
+        for (const t of ev.targets) fx.burst(fx.glowP, { x: t.pos.x, y: t.pos.y + 0.4, z: t.pos.z }, 5, { color: fx.C('#7aff9a', 2), speed: 0.6, size: 0.22, life: 0.8, up: 2, upBias: 1 });
+        audio.play('heal');
+        break;
+      }
+      case 'jam': {
+        const t = ev.tower;
+        fx.lightning([{ x: ev.enemy.pos.x, y: 1.2, z: ev.enemy.pos.z }, { x: t.x, y: 1.8, z: t.z }], { color: [2.4, 0.9, 0.4], life: 0.25, jitter: 0.5 });
+        fx.floatText({ x: t.x, y: 3.4, z: t.z }, '고장!', 'jam');
+        audio.play('jam');
+        break;
+      }
+      case 'frozen': fx.burst(fx.glowP, { x: ev.enemy.pos.x, y: 0.8, z: ev.enemy.pos.z }, 8, { color: fx.C('#dff9ff', 2), speed: 2, size: 0.25, life: 0.4, up: 0.6 }); break;
+      case 'pierceShot': {
+        const mp = muzzleWorld(ev.tower);
+        fx.beam(mp, { x: ev.to.x, y: 0.9, z: ev.to.z }, 1, [3.2, 2.4, 1.2], 0.35);
+        fx.burst(fx.glowP, mp, 20, { color: fx.C('#ffe3a0', 2.5), speed: 5, size: 0.3, life: 0.3, up: 0.6 });
+        addShake(0.3);
+        audio.play('pierce');
+        break;
+      }
+      case 'deepFreeze': {
+        const t = ev.tower;
+        fx.ring({ x: t.x, z: t.z }, ev.radius, '#bff4ff', 0.9, { from: 0.05 });
+        fx.ring({ x: t.x, z: t.z }, ev.radius * 0.7, '#ffffff', 0.6, { from: 0.05 });
+        fx.burst(fx.glowP, { x: t.x, y: 1.5, z: t.z }, 80, { color: fx.C('#dff9ff', 2.2), speed: ev.radius * 1.5, size: 0.35, life: 0.8, up: 0.3, drag: 2.5 });
+        addShake(0.35);
+        audio.play('freeze');
+        break;
+      }
+      case 'smite': {
+        for (const p of ev.points) {
+          fx.lightning([{ x: p.x + fx.rand(1), y: 16, z: p.z + fx.rand(1) }, { x: p.x + fx.rand(0.5), y: 8, z: p.z }, p], { life: 0.35, width: 0.22, jitter: 0.9 });
+          fx.ring({ x: p.x, z: p.z }, 1.8, '#e7a6ff', 0.4);
+        }
+        addShake(0.5);
+        audio.play('thunder');
+        break;
+      }
+      case 'special': audio.play('special'); break;
+      case 'unjam': fx.burst(fx.glowP, { x: ev.tower.x, y: 2, z: ev.tower.z }, 8, { color: fx.C('#9fe2ff', 1.8), speed: 2, size: 0.25, life: 0.4, up: 1 }); break;
       case 'tooFar': case 'miss': audio.play('error'); break;
       case 'waveStart': audio.play(ev.boss ? 'bossWave' : 'wave'); break;
       case 'waveClear': audio.play('clear'); break;
@@ -450,13 +564,12 @@ export function createView(ctx, island, fx, audio) {
     for (const t of game.towers) {
       const o = towers.get(t.id);
       if (!o) continue;
-      if (o.pop < 1) {
-        o.pop = Math.min(1, o.pop + dt * 3);
-        const k = o.pop;
-        const s = 1 + Math.sin(k * Math.PI) * 0.18 * (1 - k) * 2;
-        o.parts.group.scale.set(s, k < 0.4 ? 0.4 + k * 1.5 : s, s);
-      } else o.parts.group.scale.setScalar(1);
+      animateBuild(o, dt);
       animateTower(o.parts, t, time, dt);
+      if (t.jam > 0) {
+        o.parts.group.rotation.z = Math.sin(time * 40) * 0.03;
+        if (dt > 0 && Math.random() < 0.5) fx.glowP.spawn({ x: t.x + fx.rand(0.6), y: 1.2 + Math.random() * 2, z: t.z + fx.rand(0.6), vx: fx.rand(2), vy: 2, vz: fx.rand(2), ...fx.C(Math.random() < 0.5 ? '#ffb04a' : '#fff0c0', 2.2), size: 0.16, life: 0.3, gravity: 8 });
+      } else o.parts.group.rotation.z = 0;
       if (o.sel.visible) o.sel.rotation.y += dt;
     }
     if (ghost) animateTower(ghost, { id: 0, aim: null, fireFlash: 0, x: 0, z: 0 }, time, dt);
@@ -483,6 +596,23 @@ export function createView(ctx, island, fx, audio) {
       o.spawnT = Math.min(1, o.spawnT + dt * 3);
       o.m.group.position.set(e.pos.x, e.pos.y, e.pos.z);
       animateEnemy(o.m, e, time, dt, o.scale * (0.3 + 0.7 * o.spawnT));
+      if (e.shield > 0) {
+        const b = bubbleFor(o);
+        b.visible = true;
+        const r = o.m.height * o.scale * 0.62;
+        b.position.set(e.pos.x, e.pos.y + r * 0.9, e.pos.z);
+        b.scale.setScalar(r * (1 + Math.sin(time * 6) * 0.03));
+        b.material.opacity = 0.18 + Math.min(0.25, e.shield / e.maxHp);
+      } else if (o.bubble) o.bubble.visible = false;
+      // Damage numbers: add up what an enemy lost and show it a few times a second.
+      if (o.lastHp > e.hp) o.acc += o.lastHp - e.hp;
+      o.lastHp = e.hp;
+      o.accT -= dt;
+      if (opts.numbers && o.acc >= 1 && o.accT <= 0) {
+        fx.floatText({ x: e.pos.x + fx.rand(0.3), y: e.pos.y + o.m.height * o.scale + 0.5, z: e.pos.z }, String(Math.round(o.acc)), o.acc > e.maxHp * 0.25 ? 'dmg big' : 'dmg');
+        o.acc = 0;
+        o.accT = 0.35;
+      }
       const showBar = e.hp < e.maxHp || e.def.boss;
       o.bar.g.visible = showBar;
       if (showBar) {
@@ -537,5 +667,6 @@ export function createView(ctx, island, fx, audio) {
     update, attach, setPlacement, setSelected,
     towerObject: (t) => towers.get(t.id),
     muzzleWorld,
+    setNumbers(on) { opts.numbers = on; },
   };
 }

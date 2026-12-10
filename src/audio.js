@@ -1,7 +1,7 @@
 // Procedural sound effects and a gentle music loop with the Web Audio API (no files).
 export function createAudio() {
   let ctx = null, master = null, sfxBus = null, musicBus = null, noiseBuf = null;
-  const settings = { sfx: true, music: true };
+  const settings = { sfx: true, music: true, sfxVol: 0.9, musicVol: 0.6 };
   try { Object.assign(settings, JSON.parse(localStorage.getItem('skyisle-audio') || '{}')); } catch { /* storage unavailable */ }
   const last = {};
   let musicTimer = null;
@@ -26,8 +26,8 @@ export function createAudio() {
 
   function apply() {
     if (!ctx) return;
-    sfxBus.gain.value = settings.sfx ? 0.9 : 0;
-    musicBus.gain.value = settings.music ? 0.32 : 0;
+    sfxBus.gain.value = settings.sfx ? settings.sfxVol : 0;
+    musicBus.gain.value = settings.music ? settings.musicVol * 0.53 : 0;
     try { localStorage.setItem('skyisle-audio', JSON.stringify(settings)); } catch { /* ignore */ }
   }
 
@@ -96,9 +96,20 @@ export function createAudio() {
     click: () => tone({ type: 'triangle', f: 660, t: 0.05, v: 0.08 }),
     error: () => tone({ type: 'square', f: 180, t: 0.12, v: 0.06, filter: { f: 900 } }),
     win: () => [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone({ type: 'triangle', f, t: 0.45, v: 0.12, delay: i * 0.13 })),
+    pop: () => { noise({ t: 0.15, v: 0.12, f: 900, f2: 200 }); tone({ type: 'sine', f: 160, f2: 60, t: 0.15, v: 0.12 }); },
+    beam: () => tone({ type: 'sawtooth', f: 880, f2: 1320, t: 0.12, v: 0.05, filter: { f: 2600 } }),
+    shield: () => { [523, 784].forEach((f, i) => tone({ type: 'sine', f, f2: f * 1.5, t: 0.35, v: 0.06, delay: i * 0.05 })); },
+    heal: () => [659, 880, 1047].forEach((f, i) => tone({ type: 'sine', f, t: 0.3, v: 0.05, delay: i * 0.06 })),
+    jam: () => { noise({ t: 0.3, v: 0.18, f: 2500, f2: 600, type: 'bandpass', q: 4 }); tone({ type: 'square', f: 120, f2: 80, t: 0.25, v: 0.06, filter: { f: 900 } }); },
+    pierce: () => { noise({ t: 0.35, v: 0.3, f: 5000, f2: 400, type: 'bandpass', q: 1.2 }); tone({ type: 'sawtooth', f: 1200, f2: 200, t: 0.3, v: 0.08, filter: { f: 3000 } }); },
+    freeze: () => { [1568, 2093, 2637, 3136].forEach((f, i) => tone({ type: 'sine', f, t: 0.6, v: 0.06, delay: i * 0.04 })); noise({ t: 0.6, v: 0.15, f: 7000, f2: 2000, type: 'highpass' }); },
+    thunder: () => { noise({ t: 1.0, v: 0.5, f: 3000, f2: 80 }); tone({ type: 'sawtooth', f: 90, f2: 40, t: 0.8, v: 0.2, filter: { f: 500 } }); },
+    special: () => [392, 523, 784].forEach((f, i) => tone({ type: 'square', f, t: 0.18, v: 0.05, delay: i * 0.04, filter: { f: 2500 } })),
+    achieve: () => [784, 988, 1175, 1568].forEach((f, i) => tone({ type: 'triangle', f, t: 0.5, v: 0.1, delay: i * 0.09 })),
+    bossIntro: () => { tone({ type: 'sawtooth', f: 65, f2: 55, t: 1.8, v: 0.25, filter: { f: 400 }, at: 0.2 }); noise({ t: 1.5, v: 0.25, f: 300, f2: 80, at: 0.3 }); [131, 123, 110].forEach((f, i) => tone({ type: 'sawtooth', f, t: 0.5, v: 0.12, delay: 0.3 + i * 0.35, filter: { f: 700 } })); },
     lose: () => [392, 349, 311, 262].forEach((f, i) => tone({ type: 'sawtooth', f, t: 0.6, v: 0.1, delay: i * 0.25, filter: { f: 1000 } })),
   };
-  const GAP = { arrow: 0.05, hit: 0.04, die: 0.04, zap: 0.06, frost: 0.08, cannon: 0.06, boom: 0.06, coin: 0.05, shatter: 0.05 };
+  const GAP = { arrow: 0.05, hit: 0.04, die: 0.04, zap: 0.06, frost: 0.08, cannon: 0.06, boom: 0.06, coin: 0.05, shatter: 0.05, pop: 0.05, beam: 0.08, shield: 0.2, heal: 0.2, jam: 0.2 };
 
   function play(name) {
     if (!ctx || !settings.sfx) return;
@@ -135,5 +146,6 @@ export function createAudio() {
   return {
     init, play, settings,
     toggle(key) { settings[key] = !settings[key]; apply(); return settings[key]; },
+    setVolume(key, v) { settings[key] = v; if (v > 0) settings[key === 'sfxVol' ? 'sfx' : 'music'] = true; apply(); },
   };
 }

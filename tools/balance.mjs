@@ -2,7 +2,7 @@
 // It drafts cards, places land pieces, and builds towers that lengthen the route.
 // Usage: node tools/balance.mjs [runs]   (HP=a,b to try another HP curve)
 import { Game } from '../src/game/sim.js';
-import { TOWERS, TOWER_ORDER, setHpCurve } from '../src/game/data.js';
+import { TOWER_ORDER, setHpCurve, tierStats } from '../src/game/data.js';
 import { GRID_W, GRID_H, tileToWorld } from '../src/game/map.js';
 
 if (process.env.HP) setHpCurve(...process.env.HP.split(',').map(Number));
@@ -19,9 +19,12 @@ function coverage(g, c, r, range) {
   return n;
 }
 
-function power(type, lv) {
-  const s = TOWERS[type].levels[lv];
+function power(type, lv, br = 'a') {
+  const s = tierStats(type, lv, br);
   let p = s.dmg * s.rate;
+  if (s.cluster) p *= 1.8;
+  if (s.ramp) p *= 1.6;
+  if (s.pierce) p *= 1.2;
   if (s.splash) p *= 2.0;
   if (s.chains) p *= 1 + s.chains * 0.55;
   if (s.slow) p *= 3.2;
@@ -64,7 +67,8 @@ function placePieces(g) {
 }
 
 function play(diff, skill) {
-  const g = new Game(diff, (Math.random() * 1e9) | 0);
+  const map = process.env.MAP || ['meadow', 'fork', 'crescent'][Math.floor(Math.random() * 3)];
+  const g = new Game({ difficulty: diff, map, mode: process.env.MODE || 'campaign', seed: (Math.random() * 1e9) | 0 });
   let timer = 0;
   const counts = {};
   while (g.state === 'playing' && g.time < 3000) {
@@ -83,17 +87,18 @@ function play(diff, skill) {
           for (const type of types) {
             const cost = g.towerCost(type);
             const diversity = 1 / (1 + (counts[type] || 0) * 0.35);
-            const v = coverage(g, c, r, TOWERS[type].levels[0].range) * power(type, 0) * diversity * (1 + 0.12 * longer) / cost;
+            const v = coverage(g, c, r, tierStats(type, 0).range) * power(type, 0) * diversity * (1 + 0.12 * longer) / cost;
             if (!best || v > best.v) best = { v, act: () => { g.build(type, c, r); counts[type] = (counts[type] || 0) + 1; } };
           }
         }
       }
       for (const t of g.towers) {
-        const cost = g.upgradeCost(t);
+        const br = (t.id % 2) ? 'a' : 'b'; // try both branches across towers
+        const cost = g.upgradeCost(t, br);
         if (cost == null || cost > g.gold) continue;
-        const s1 = TOWERS[t.type].levels[t.level + 1];
-        const v = coverage(g, t.c, t.r, s1.range) * (power(t.type, t.level + 1) - power(t.type, t.level)) / cost * 1.1;
-        if (!best || v > best.v) best = { v, act: () => g.upgrade(t) };
+        const s1 = tierStats(t.type, t.level + 1, br);
+        const v = coverage(g, t.c, t.r, s1.range) * (power(t.type, t.level + 1, br) - power(t.type, t.level, t.branch)) / cost * 1.1;
+        if (!best || v > best.v) best = { v, act: () => g.upgrade(t, br) };
       }
       if (best && Math.random() < skill) best.act();
       if (g.waveIndex < 0 && g.towers.length >= 1 && g.time > 4) g.startNextWave();
@@ -106,7 +111,7 @@ function play(diff, skill) {
     g.update(0.25);
     g.events.length = 0;
   }
-  return { state: g.state, wave: g.waveIndex + 1, lives: g.lives, towers: g.towers.length, route: g.board.routeLen, cards: Object.keys(g.mods).length, time: Math.round(g.time) };
+  return { state: g.state, map: g.mapId, wave: g.waveIndex + 1, lives: g.lives, towers: g.towers.length, route: g.board.routeLen, cards: Object.keys(g.mods).length, time: Math.round(g.time) };
 }
 
 const runs = Number(process.argv[2] || 6);

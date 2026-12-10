@@ -49,15 +49,23 @@ export function createScene(canvas) {
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: {
       top: { value: SKY_TOP }, horizon: { value: SKY_HORIZON },
-      bottom: { value: new THREE.Color('#4f8fe0') }, sun: { value: sunDir },
+      bottom: { value: new THREE.Color('#4f8fe0') }, sun: { value: sunDir }, night: { value: 0 },
     },
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }`,
-    fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; uniform vec3 sun; varying vec3 vDir;
+    fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; uniform vec3 sun; uniform float night; varying vec3 vDir;
+      float hash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
       void main(){
-        float h = vDir.y;
+        vec3 d = normalize(vDir);
+        float h = d.y;
         vec3 col = h > 0.0 ? mix(horizon, top, pow(smoothstep(0.0, 0.75, h), 0.7)) : mix(horizon, bottom, smoothstep(0.0, -0.3, h));
-        float s = max(dot(normalize(vDir), sun), 0.0);
-        col += vec3(1.0, 0.8, 0.55) * pow(s, 24.0) * 0.6 + vec3(1.0, 0.95, 0.8) * pow(s, 900.0) * 3.0;
+        float s = max(dot(d, sun), 0.0);
+        vec3 glowCol = mix(vec3(1.0, 0.8, 0.55), vec3(0.75, 0.85, 1.0), night);
+        col += glowCol * pow(s, 24.0) * 0.6 + mix(vec3(1.0, 0.95, 0.8), vec3(0.9, 0.95, 1.0), night) * pow(s, 900.0) * 3.0;
+        if (night > 0.01 && h > 0.0) {
+          vec3 cell = floor(d * 180.0);
+          float st = step(0.992, hash(cell));
+          col += vec3(1.0, 0.97, 0.9) * st * night * smoothstep(0.0, 0.3, h) * 1.6;
+        }
         gl_FragColor = vec4(col, 1.0);
       }`,
   });
@@ -92,6 +100,60 @@ export function createScene(canvas) {
   const smaa = mobile ? null : new SMAAPass();
   if (smaa) composer.addPass(smaa);
 
+  // ---- Time of day: 0 afternoon, 0.5 sunset, 1 night ----
+  const KEYS = {
+    top: ['#3d7fd6', '#4256a8', '#0d1838'],
+    horizon: ['#ffd3a8', '#ff9468', '#3a3d7a'],
+    bottom: ['#4f8fe0', '#6c69bd', '#16204a'],
+    fog: ['#f3cfb0', '#e8a088', '#202a55'],
+    sun: ['#ffe2bf', '#ffaa70', '#a9bcff'],
+    hemiSky: ['#bcd8ff', '#ffc6b0', '#5468b8'],
+    hemiGround: ['#8a6a4a', '#7a4a4a', '#252645'],
+  };
+  const NUM = { sunI: [2.35, 1.9, 0.85], hemiI: [1.15, 1.0, 0.8], rimI: [0.6, 0.9, 0.35], exp: [1.05, 1.0, 1.0], sunY: [0.42, 0.12, 0.5], bloom: [0.7, 0.8, 0.95] };
+  const ca = new THREE.Color(), cb = new THREE.Color();
+  function pick(arr, k, out) {
+    const t = k * 2, i = Math.min(1, Math.floor(t)), f = t - i;
+    if (out) return out.copy(ca.set(arr[i])).lerp(cb.set(arr[i + 1]), f);
+    return arr[i] + (arr[i + 1] - arr[i]) * f;
+  }
+  let tod = -1, todTarget = 0;
+  function applyTime(k) {
+    tod = k;
+    pick(KEYS.top, k, skyMat.uniforms.top.value);
+    pick(KEYS.horizon, k, skyMat.uniforms.horizon.value);
+    pick(KEYS.bottom, k, skyMat.uniforms.bottom.value);
+    pick(KEYS.fog, k, scene.fog.color);
+    pick(KEYS.sun, k, sun.color);
+    pick(KEYS.hemiSky, k, hemi.color);
+    pick(KEYS.hemiGround, k, hemi.groundColor);
+    sun.intensity = pick(NUM.sunI, k);
+    hemi.intensity = pick(NUM.hemiI, k);
+    rim.intensity = pick(NUM.rimI, k);
+    renderer.toneMappingExposure = pick(NUM.exp, k);
+    bloom.strength = pick(NUM.bloom, k);
+    skyMat.uniforms.night.value = THREE.MathUtils.smoothstep(k, 0.55, 1);
+    const sy = pick(NUM.sunY, k);
+    skyMat.uniforms.sun.value.set(-0.55, sy, -0.72).normalize();
+    document.documentElement.style.setProperty('--night', String(k));
+  }
+  function setTimeOfDay(k, instant = false) {
+    todTarget = THREE.MathUtils.clamp(k, 0, 1);
+    if (instant) applyTime(todTarget);
+  }
+
+  // ---- Quality ----
+  let quality = 'high';
+  function setQuality(q) {
+    quality = q;
+    const low = q === 'low';
+    renderer.setPixelRatio(low ? 1 : Math.min(devicePixelRatio, mobile ? 1.5 : 2));
+    sun.castShadow = !low;
+    bloom.enabled = !low;
+    if (smaa) smaa.enabled = !low;
+    resize();
+  }
+
   function resize() {
     const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
     renderer.setSize(w, h, false);
@@ -117,9 +179,11 @@ export function createScene(canvas) {
   // Screen shake
   let shake = 0;
   const shakeOffset = new THREE.Vector3();
-  function addShake(amount) { shake = Math.min(1.2, shake + amount); }
+  let shakeScale = 1;
+  function addShake(amount) { shake = Math.min(1.2, shake + amount * shakeScale); }
 
   function render(dt) {
+    if (Math.abs(todTarget - tod) > 0.001) applyTime(tod < 0 ? todTarget : tod + (todTarget - tod) * Math.min(1, dt * 0.8));
     if (!api.manual) {
       controls.update();
       clampTarget();
@@ -135,6 +199,10 @@ export function createScene(canvas) {
     }
   }
 
-  Object.assign(api, { renderer, scene, camera, controls, composer, render, addShake, mobile, sun });
+  Object.assign(api, {
+    renderer, scene, camera, controls, composer, render, addShake, mobile, sun, setTimeOfDay, setQuality,
+    get timeOfDay() { return tod; }, get quality() { return quality; },
+    setShake(on) { shakeScale = on ? 1 : 0; },
+  });
   return api;
 }

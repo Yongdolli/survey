@@ -1,7 +1,7 @@
 // The sky world: tile-based floating land, features, clouds, islets, portal and crystal.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { GRID_W, GRID_H, tileToWorld, rng, PORTAL_WORLD, CRYSTAL_WORLD } from '../game/map.js';
+import { GRID_W, GRID_H, tileToWorld, rng } from '../game/map.js';
 import { TILE } from '../game/data.js';
 import { geometry, mats } from './assets.js';
 
@@ -100,7 +100,17 @@ export function buildIsland(scene) {
   stones.castShadow = true; stones.receiveShadow = true;
   const blade = new THREE.ConeGeometry(0.06, 0.45, 3).translate(0, 0.22, 0);
   const tuftGeo = mergeGeometries([blade.clone().rotateZ(0.25), blade.clone().rotateZ(-0.25).translate(0.08, 0, 0), blade.clone().translate(0.04, 0.04, 0.06)]);
-  const tufts = new THREE.InstancedMesh(tuftGeo, new THREE.MeshStandardMaterial({ color: '#4f9a3a', flatShading: true }), CAP * 5);
+  const windTime = { value: 0 };
+  const tuftMat = new THREE.MeshStandardMaterial({ color: '#4f9a3a', flatShading: true });
+  tuftMat.onBeforeCompile = (sh) => {
+    sh.uniforms.windTime = windTime;
+    sh.vertexShader = 'uniform float windTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vec3 ip = vec3(instanceMatrix[3][0], 0.0, instanceMatrix[3][2]);
+      float sway = sin(windTime * 2.2 + ip.x * 0.45 + ip.z * 0.3) * 0.5 + sin(windTime * 3.7 + ip.x) * 0.2;
+      transformed.x += sway * 0.22 * max(position.y, 0.0);
+      transformed.z += sway * 0.1 * max(position.y, 0.0);`);
+  };
+  const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, CAP * 5);
   const flowers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.09, 0), new THREE.MeshStandardMaterial({ color: '#ffffff', flatShading: true, emissive: '#222', roughness: 0.6 }), CAP * 2);
   root.add(swamp, vein, wind, ...trees, stones, tufts, flowers);
 
@@ -133,7 +143,8 @@ export function buildIsland(scene) {
       col.set(f === 'swamp' ? '#b9c99a' : f === 'wind' ? '#e4fbff' : f === 'vein' ? '#efe2ff' : (c + r) % 2 ? '#ffffff' : '#eef6ea');
       if (road) {
         path.setMatrixAt(counts.path, m4);
-        path.setColorAt(counts.path++, col);
+        // The kit's dirt reads pink under the warm light; pull it toward sandy brown.
+        path.setColorAt(counts.path++, col.set((c + r) % 2 ? '#f4dcae' : '#ead0a0'));
       } else {
         grass.setMatrixAt(counts.grass, m4);
         grass.setColorAt(counts.grass++, col);
@@ -209,9 +220,27 @@ export function buildIsland(scene) {
     for (const m of [grass, path, dirt, stones, ...rocks, ...trees, swamp, vein, wind, tufts, flowers]) m.computeBoundingSphere();
   }
 
+  function placeLandmarks(board) {
+    portal.position.set(board.portalWorld.x - 0.6, 0, board.portalWorld.z);
+    crystal.position.set(board.crystalWorld.x, 0, board.crystalWorld.z);
+    api.crystalPos.copy(crystal.position).setY(2.6);
+    api.portalPos.copy(portal.position).setY(2);
+    // Waterfall pours from under the southern edge of the middle of the starting land.
+    let best = null;
+    for (let c = 7; c <= 11; c++) for (let r = GRID_H - 1; r >= 0; r--) {
+      if (board.isLand(c, r)) { if (!best || r > best.r) best = { c, r }; break; }
+    }
+    if (best) {
+      const w = tileToWorld(best.c, best.r);
+      falls.position.set(w.x, 0, w.z + 1.02);
+      falls.visible = true;
+    } else falls.visible = false;
+  }
+
   function syncBoard(board, now) {
     if (board !== boardRef) {
       boardRef = board;
+      placeLandmarks(board);
       known.clear();
       board.initial = true;
       version = -1;
@@ -300,7 +329,6 @@ export function buildIsland(scene) {
   const portalLight = new THREE.PointLight('#c45bff', 18, 12, 1.6);
   portalLight.position.set(1, 2.2, 0);
   portal.add(portalLight);
-  portal.position.set(PORTAL_WORLD.x - 0.6, 0, PORTAL_WORLD.z);
   root.add(portal);
 
   // ----- Sky crystal -----
@@ -325,11 +353,94 @@ export function buildIsland(scene) {
   const crystalLight = new THREE.PointLight('#5fd6ff', 22, 14, 1.5);
   crystalLight.position.y = 2.6;
   crystal.add(crystalLight);
-  crystal.position.set(CRYSTAL_WORLD.x, 0, CRYSTAL_WORLD.z);
   root.add(crystal);
+
+  // ----- Waterfall spilling off the island into the clouds -----
+  const falls = new THREE.Group();
+  const fallMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
+    uniforms: { time: { value: 0 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: `uniform float time; varying vec2 vUv;
+      float n(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      void main(){
+        float y = vUv.y;
+        float streak = sin(vUv.x * 40.0 + n(vec2(floor(vUv.x * 40.0), 1.0)) * 6.0) * 0.5 + 0.5;
+        float flow = fract(y * 3.0 + time * 1.6 + n(vec2(floor(vUv.x * 24.0), 2.0)));
+        float edge = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
+        float fade = smoothstep(0.0, 0.5, y);
+        vec3 col = mix(vec3(0.55, 0.82, 1.0), vec3(1.0), smoothstep(0.55, 1.0, flow) * 0.8 + streak * 0.15);
+        gl_FragColor = vec4(col, edge * fade * (0.55 + 0.3 * flow));
+      }`,
+  });
+  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 24, 1, 1).translate(0, -12.3, 0), fallMat);
+  falls.add(sheet);
+  const lip = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 0.6), new THREE.MeshStandardMaterial({ color: '#8fd6ff', emissive: '#3a9ad6', emissiveIntensity: 0.4, roughness: 0.1 }));
+  lip.position.set(0, -0.05, -0.25);
+  falls.add(lip);
+  root.add(falls);
+
+  // ----- Birds circling the island -----
+  const birds = [];
+  const birdMat = new THREE.MeshStandardMaterial({ color: '#fff8ef', flatShading: true, side: THREE.DoubleSide });
+  const wingGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, -0.18), new THREE.Vector3(0, 0, 0.22), new THREE.Vector3(0.75, 0, 0)]);
+  wingGeo.computeVertexNormals();
+  const br = rng(77);
+  for (let i = 0; i < 7; i++) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.6, 4).rotateX(Math.PI / 2), birdMat);
+    const wl = new THREE.Mesh(wingGeo, birdMat), wr = new THREE.Mesh(wingGeo, birdMat);
+    wr.scale.x = -1;
+    g.add(body, wl, wr);
+    g.userData = { r: 18 + br() * 14, h: 7 + br() * 8, speed: (0.12 + br() * 0.08) * (i % 3 ? 1 : -1), phase: br() * 6.28, wl, wr };
+    g.scale.setScalar(0.9 + br() * 0.5);
+    birds.push(g);
+    scene.add(g);
+  }
+
+  // ----- Banners beside the crystal -----
+  const flags = [];
+  const poleMat = new THREE.MeshStandardMaterial({ color: '#6e4526', flatShading: true });
+  const clothMat = new THREE.MeshStandardMaterial({ color: '#2f80ed', side: THREE.DoubleSide, flatShading: true, roughness: 0.8 });
+  for (const side of [-1, 1]) {
+    const g = new THREE.Group();
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 3.2, 6).translate(0, 1.6, 0), poleMat);
+    pole.castShadow = true;
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshStandardMaterial({ color: '#e3b24b', metalness: 0.7, roughness: 0.3 }));
+    knob.position.y = 3.25;
+    const geo = new THREE.PlaneGeometry(1.1, 0.7, 10, 2).translate(0.55, 0, 0);
+    const cloth = new THREE.Mesh(geo, clothMat);
+    cloth.position.y = 2.75;
+    cloth.castShadow = true;
+    g.add(pole, knob, cloth);
+    g.position.set(-0.75, 0, side * 0.82);
+    g.userData = { cloth, base: geo.attributes.position.array.slice(), side };
+    flags.push(g);
+  }
 
   let health = 1;
   function update(time, dt) {
+    windTime.value = time;
+    fallMat.uniforms.time.value = time;
+    for (const b of birds) {
+      const u = b.userData;
+      const a = time * u.speed + u.phase;
+      b.position.set(Math.cos(a) * u.r, u.h + Math.sin(time * 0.7 + u.phase) * 1.2, Math.sin(a) * u.r);
+      b.rotation.y = -a + (u.speed > 0 ? Math.PI : 0);
+      const f = Math.sin(time * 9 + u.phase) * 0.7;
+      u.wl.rotation.z = f; u.wr.rotation.z = -f;
+    }
+    for (const f of flags) {
+      const { cloth, base } = f.userData;
+      const pos = cloth.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = base[i * 3];
+        pos.array[i * 3 + 2] = base[i * 3 + 2] + Math.sin(time * 4 - x * 4 + f.userData.side) * 0.12 * x;
+        pos.array[i * 3 + 1] = base[i * 3 + 1] - x * 0.05 * (1 + Math.sin(time * 2.3 + x));
+      }
+      pos.needsUpdate = true;
+      cloth.geometry.computeVertexNormals();
+    }
     swirlMat.uniforms.time.value = time;
     clouds.rotation.y += dt * 0.004;
     for (const g of islets) g.position.y = g.userData.y + Math.sin(time * 0.5 + g.userData.phase) * 0.6;
@@ -348,10 +459,17 @@ export function buildIsland(scene) {
     if (wind.count) wind.material.opacity = 0.5 + Math.sin(time * 4) * 0.3;
   }
 
-  return {
+  for (const f of flags) crystal.add(f);
+  const api = {
     root, update, syncBoard,
     setCrystalHealth(h) { health = h; },
-    crystalPos: crystal.position.clone().setY(2.6),
-    portalPos: portal.position.clone().setY(2),
+    crystalPos: new THREE.Vector3(),
+    portalPos: new THREE.Vector3(),
+    // Night dims the clouds' own glow and the waterfall.
+    setTime(k) {
+      cloudMat.emissiveIntensity = 0.18 * (1 - k * 0.85);
+      fallMat.opacity = 1;
+    },
   };
+  return api;
 }

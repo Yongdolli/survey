@@ -117,9 +117,12 @@ export function createEffects(scene, camera, renderer, overlay) {
 
   // ---- Lightning (instanced thin boxes) ----
   const boltCap = 600;
-  const bolts = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.4, 4.2), toneMapped: true }), boltCap);
+  const bolts = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: true }), boltCap);
   bolts.frustumCulled = false;
   bolts.count = 0;
+  const BOLT = [2.6, 1.4, 4.2];
+  const boltCol = new THREE.Color();
+  bolts.setColorAt(0, boltCol.setRGB(...BOLT));
   scene.add(bolts);
   const segs = [];
   const tmpM = new THREE.Matrix4(), tq = new THREE.Quaternion(), tv = new THREE.Vector3(), ts = new THREE.Vector3(), up = new THREE.Vector3(0, 0, 1);
@@ -133,11 +136,16 @@ export function createEffects(scene, camera, renderer, overlay) {
         const t = s / steps;
         const jit = s === steps ? 0 : (opts.jitter ?? 0.45);
         const cur = new THREE.Vector3(a.x + (b.x - a.x) * t + rand(jit), a.y + (b.y - a.y) * t + rand(jit), a.z + (b.z - a.z) * t + rand(jit));
-        segs.push({ a: prev, b: cur, life, max: life, w: opts.width ?? 0.09 });
+        segs.push({ a: prev, b: cur, life, max: life, w: opts.width ?? 0.09, c: opts.color || BOLT });
         prev = cur;
       }
       if (sparks) glowSpark(b, '#e7a6ff', 10);
     }
+  }
+  // A straight glowing beam (focus tower, piercing shot).
+  function beam(a, b, power = 0, color = [3.2, 1.8, 0.7], life = 0.13) {
+    segs.push({ a: new THREE.Vector3(a.x, a.y, a.z), b: new THREE.Vector3(b.x, b.y, b.z), life, max: life, w: 0.1 + power * 0.22, c: color });
+    glowSpark(b, '#ffd08a', 4 + Math.round(power * 6), 3);
   }
   function glowSpark(p, color, n = 8, speed = 4) {
     burst(glowP, p, n, { color: C(color, 2), speed, size: 0.25, life: 0.35, up: 1, upBias: -0.3 });
@@ -170,8 +178,13 @@ export function createEffects(scene, camera, renderer, overlay) {
       if (tv.lengthSq() > 1e-6) o.m.quaternion.setFromUnitVectors(up, tv.normalize());
       if (p.kind === 'shell' && Math.random() < 0.7) {
         softP.spawn({ x: p.pos.x, y: p.pos.y, z: p.pos.z, vx: rand(0.3), vy: 0.4, vz: rand(0.3), ...C('#d9d4cc'), a: 0.5, size: 0.35, life: 0.5, drag: 1, grow: 1.5 });
-      } else if (p.kind === 'arrow' && Math.random() < 0.5) {
-        glowP.spawn({ x: p.pos.x, y: p.pos.y, z: p.pos.z, ...C('#ffd89a', 1.2), a: 0.5, size: 0.12, life: 0.15 });
+      } else if (p.kind === 'arrow') {
+        // A short glowing trail behind every arrow; sniper bolts leave a longer streak.
+        const n = p.pierce ? 3 : 1;
+        for (let k = 0; k < n; k++) {
+          const f = k / n;
+          glowP.spawn({ x: p.pos.x - tv.x * f * 0.6, y: p.pos.y - tv.y * f * 0.6, z: p.pos.z - tv.z * f * 0.6, ...C(p.pierce ? '#ffe9b0' : '#ffd89a', p.pierce ? 2 : 1.3), a: 0.7, size: p.pierce ? 0.2 : 0.13, life: p.pierce ? 0.3 : 0.18 });
+        }
       }
     }
   }
@@ -191,6 +204,8 @@ export function createEffects(scene, camera, renderer, overlay) {
   const texts = [];
   const tp = new THREE.Vector3();
   function floatText(p, str, cls) {
+    // Damage numbers are frequent: keep only so many on screen.
+    if (cls && cls.startsWith('dmg') && texts.length > 36) return;
     const el = document.createElement('div');
     el.className = 'ftext ' + (cls || '');
     el.textContent = str;
@@ -238,10 +253,12 @@ export function createEffects(scene, camera, renderer, overlay) {
       tq.setFromUnitVectors(up, tv.normalize());
       ts.set(w, w, len);
       tv.addVectors(s.a, s.b).multiplyScalar(0.5);
+      bolts.setColorAt(n, boltCol.setRGB(s.c[0], s.c[1], s.c[2]));
       bolts.setMatrixAt(n++, tmpM.compose(tv, tq, ts));
     }
     bolts.count = n;
     bolts.instanceMatrix.needsUpdate = true;
+    if (bolts.instanceColor) bolts.instanceColor.needsUpdate = true;
 
     for (let i = meteors.length - 1; i >= 0; i--) {
       const o = meteors[i];
@@ -285,5 +302,5 @@ export function createEffects(scene, camera, renderer, overlay) {
     glowP.n = softP.n = 0;
   }
 
-  return { glowP, softP, burst, ring, lightning, glowSpark, addProjectile, syncProjectiles, meteor, floatText, update, clear, C, rand };
+  return { glowP, softP, burst, ring, lightning, beam, glowSpark, addProjectile, syncProjectiles, meteor, floatText, update, clear, C, rand };
 }

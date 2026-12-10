@@ -13,7 +13,17 @@ const M = {
   frostStone: mat('#c9d8e3'), snow: mat('#f4fbff'), arcStone: mat('#5f5776'), arcDark: mat('#423c55'),
   red: mat('#d9473b'), blue: mat('#3f7fd9'), rope: mat('#d8c39a'),
   ice: glow('#bff4ff', '#46d2ff', 2.2), arc: glow('#f2b8ff', '#c03dff', 3.0), rune: glow('#e9a6ff', '#a530ff', 2.4),
+  focus: glow('#fff2c8', '#ff9a3a', 3.2), focusRune: glow('#ffe1a6', '#ff8a2a', 2.2),
 };
+
+// Scaffolding shown while a tower goes up.
+export function buildScaffold(tallLevel = 1) {
+  const g = new THREE.Group();
+  const p = piece(tallLevel > 1 ? 'wood-structure-high' : 'wood-structure', mats.td);
+  p.scale.set(S * 1.05, S * (0.9 + tallLevel * 0.35), S * 1.05);
+  g.add(p);
+  return g;
+}
 
 function add(parent, geo, material, x = 0, y = 0, z = 0, shadow = true) {
   const m = new THREE.Mesh(geo, material);
@@ -47,12 +57,14 @@ function stack(g, names, material) {
   return { top: y, lastBase: last };
 }
 
-export function buildTower(type, level) {
+export function buildTower(type, level, branch = null) {
   const g = new THREE.Group();
   const parts = { group: g, head: null, muzzle: new THREE.Object3D(), orb: null, spinners: [] };
   const L = level;
-  // Level 2 and 3 add one middle section; level 3 adds the gold rim and a bigger weapon or orb.
-  const mids = (n) => (L > 0 ? [n] : []);
+  const br = L >= 2 ? (branch || 'a') : null;
+  // Level 2 adds a middle section; the long-range branches stand taller still.
+  const tall = br === 'a' && (type === 'arrow' || type === 'cannon');
+  const mids = (n) => (L > 0 ? (tall ? [n, n] : [n]) : []);
 
   if (type === 'arrow' || type === 'cannon') {
     const arrow = type === 'arrow';
@@ -63,9 +75,21 @@ export function buildTower(type, level) {
     const head = new THREE.Group();
     head.position.y = lastBase + 0.16 * S;
     g.add(head);
-    const w = piece(arrow ? 'weapon-ballista' : 'weapon-cannon', arrow ? mats.td : mats.cannon);
-    w.scale.setScalar(S * (1.05 + L * 0.12));
-    head.add(w);
+    const wname = arrow ? 'weapon-ballista' : 'weapon-cannon', wmat = arrow ? mats.td : mats.cannon;
+    if (br === 'b') {
+      // Gatling and cluster towers carry a pair of smaller weapons.
+      for (const side of [-1, 1]) {
+        const w = piece(wname, wmat);
+        w.scale.setScalar(S * 0.95);
+        w.position.x = side * 0.42;
+        head.add(w);
+      }
+    } else {
+      const w = piece(wname, wmat);
+      w.scale.setScalar(S * (1.05 + L * 0.12));
+      if (br === 'a') w.scale.z *= arrow ? 1.45 : 1.25;
+      head.add(w);
+    }
     parts.head = head;
     parts.muzzle.position.set(0, (arrow ? 0.3 : 0.32) * S, (arrow ? 0.5 : 0.45) * S);
     head.add(parts.muzzle);
@@ -78,11 +102,21 @@ export function buildTower(type, level) {
 
   if (type === 'frost') {
     const { top } = stack(g, ['tower-round-bottom-a', ...mids('tower-round-middle-a'), 'tower-round-crystals'], mats.frost);
-    const orb = add(g, new THREE.OctahedronGeometry(0.36 + L * 0.06, 0).scale(1, 1.6, 1), M.ice, 0, top + 0.75, 0, false);
+    const freeze = br === 'a', blizzard = br === 'b';
+    const orb = add(g, new THREE.OctahedronGeometry(freeze ? 0.55 : 0.36 + L * 0.06, 0).scale(1, freeze ? 2.2 : 1.6, 1), M.ice, 0, top + (freeze ? 1.0 : 0.75), 0, false);
     parts.orb = orb;
-    for (let i = 0; i <= L + 1; i++) {
-      const sh = add(g, new THREE.OctahedronGeometry(0.11, 0).scale(1, 1.8, 1), M.ice, 0, 0, 0, false);
-      parts.spinners.push({ obj: sh, orbit: { r: 0.85, y: orb.position.y - 0.2, speed: 1.6, phase: (i / (L + 2)) * Math.PI * 2 } });
+    const n = blizzard ? 9 : L + 2;
+    for (let i = 0; i < n; i++) {
+      const sh = add(g, new THREE.OctahedronGeometry(blizzard ? 0.13 : 0.11, 0).scale(1, 1.8, 1), M.ice, 0, 0, 0, false);
+      parts.spinners.push({ obj: sh, orbit: { r: blizzard ? 1.25 + (i % 2) * 0.35 : 0.85, y: orb.position.y - 0.2 + (blizzard ? (i % 3) * 0.25 - 0.25 : 0), speed: blizzard ? 2.6 : 1.6, phase: (i / n) * Math.PI * 2 } });
+    }
+    if (freeze) {
+      // A crown of ice spikes around the big crystal.
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const sp = add(g, new THREE.ConeGeometry(0.12, 0.7, 4), M.ice, Math.cos(a) * 0.55, top + 0.25, Math.sin(a) * 0.55, false);
+        sp.rotation.z = -Math.cos(a) * 0.35; sp.rotation.x = Math.sin(a) * 0.35;
+      }
     }
     parts.muzzle.position.copy(orb.position);
     g.add(parts.muzzle);
@@ -90,11 +124,29 @@ export function buildTower(type, level) {
 
   if (type === 'arcane') {
     const { top } = stack(g, ['tower-square-bottom-a', ...mids('tower-square-middle-a'), 'tower-square-roof-a'], mats.td);
-    const orb = add(g, new THREE.IcosahedronGeometry(0.28 + L * 0.05, 1), M.arc, 0, top + 0.55, 0, false);
+    const focus = br === 'b', storm = br === 'a';
+    const orb = add(g, new THREE.IcosahedronGeometry(focus ? 0.24 : storm ? 0.42 : 0.28 + L * 0.05, 1), focus ? M.focus : M.arc, 0, top + (storm ? 0.7 : 0.55), 0, false);
     parts.orb = orb;
-    for (let i = 0; i <= L; i++) {
-      const ring = add(g, new THREE.TorusGeometry(0.5 + i * 0.15, 0.025, 4, 24), M.rune, 0, orb.position.y, 0, false);
-      parts.spinners.push({ obj: ring, tumble: 0.8 + i * 0.5 });
+    if (focus) {
+      // A gold lens frame that turns toward its target.
+      const head = new THREE.Group();
+      head.position.y = orb.position.y;
+      g.add(head);
+      const lens = add(head, new THREE.TorusGeometry(0.46, 0.06, 6, 28), M.gold, 0, 0, 0.15, false);
+      void lens;
+      add(head, new THREE.CylinderGeometry(0.05, 0.05, 0.6, 6).rotateX(Math.PI / 2), M.gold, 0, 0, -0.25, false);
+      head.add(new THREE.Object3D());
+      parts.lensHead = head;
+      for (let i = 0; i < 2; i++) {
+        const ring = add(g, new THREE.TorusGeometry(0.62 + i * 0.16, 0.025, 4, 24), M.focusRune, 0, orb.position.y, 0, false);
+        parts.spinners.push({ obj: ring, tumble: 1.2 + i * 0.6 });
+      }
+    } else {
+      const rings = storm ? 4 : L + 1;
+      for (let i = 0; i < rings; i++) {
+        const ring = add(g, new THREE.TorusGeometry(0.5 + i * 0.16, 0.025, 4, 24), M.rune, 0, orb.position.y, 0, false);
+        parts.spinners.push({ obj: ring, tumble: 0.8 + i * 0.5 });
+      }
     }
     parts.muzzle.position.copy(orb.position);
     g.add(parts.muzzle);
@@ -112,8 +164,13 @@ export function animateTower(parts, tower, time, dt) {
   }
   if (parts.head && tower.fireFlash > 0) {
     // Recoil
-    parts.head.position.z = 0;
-    parts.head.children[0].position.z = 0.05 - tower.fireFlash * 0.12;
+    for (const w of parts.head.children) if (w.isObject3D && w.children.length) w.position.z = 0.05 - tower.fireFlash * 0.12;
+  }
+  if (parts.lensHead && tower.aim) {
+    const want = Math.atan2(tower.aim.x - tower.x, tower.aim.z - tower.z);
+    let d = want - parts.lensHead.rotation.y;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    parts.lensHead.rotation.y += d * Math.min(1, dt * 8);
   }
   if (parts.orb) {
     parts.orb.rotation.y += dt * 1.5;
@@ -150,6 +207,10 @@ const CHARS = {
   golem: { file: 'character-robot', height: 2.3, tint: '#d8d2ff' },
   ogre: { file: 'character-raider', height: 2.7, tint: '#ffd6c8' },
   king: { file: 'character-knight', height: 2.9, tint: '#9a7fc4' },
+  shaman: { file: 'character-alien', height: 1.55, tint: '#ffffff' },
+  healer: { file: 'character-female-c', height: 1.45, tint: '#ffffff' },
+  saboteur: { file: 'character-worker', height: 1.5, tint: '#d9d2c8' },
+  golden: { file: 'character-zombie', height: 1.5, tint: '#ffd257', gold: true },
 };
 
 function buildCharacter(type) {
@@ -159,8 +220,9 @@ function buildCharacter(type) {
   g.add(body);
   const material = mats.chars.clone();
   material.color.set(def.tint);
-  material.userData.baseEmissive = new THREE.Color(0, 0, 0);
-  material.userData.baseIntensity = 0;
+  if (def.gold) { material.metalness = 0.75; material.roughness = 0.28; material.emissive.set('#6a4300'); material.emissiveIntensity = 1; }
+  material.userData.baseEmissive = material.emissive.clone();
+  material.userData.baseIntensity = material.emissiveIntensity;
   const c = character(def.file, material);
   c.obj.scale.setScalar(def.height / c.size.y);
   body.add(c.obj);
@@ -173,6 +235,14 @@ function buildCharacter(type) {
     wings.push({ aura });
     add(body, new THREE.OctahedronGeometry(0.16, 0), glow('#f0a8ff', '#c03dff', 3.5), 0, def.height / 1.5 + 0.35, 0, false);
   }
+  // Floating marks: the shaman's spirit orb, the healer's halo, the saboteur's warning lamp.
+  if (type === 'shaman') wings.push({ bob: add(body, new THREE.IcosahedronGeometry(0.17, 0), glow('#bffcff', '#2fe0ff', 3.2), 0.45, def.height * 0.95, 0.15, false) });
+  if (type === 'healer') {
+    const halo = add(body, new THREE.TorusGeometry(0.28, 0.045, 6, 20).rotateX(Math.PI / 2), glow('#d6ffd0', '#4cff7a', 3), 0, def.height + 0.18, 0, false);
+    wings.push({ bob: halo });
+  }
+  if (type === 'saboteur') wings.push({ blink: add(body, new THREE.SphereGeometry(0.09, 6, 4), glow('#ff6a3a', '#ff3a1a', 3.5), 0, def.height + 0.05, 0.08, false) });
+  if (def.gold) wings.push({ sparkle: true });
   return { group: g, body, legs: [], wings, mats: [material], height: def.height, mixer: c.mixer, actions: c.actions };
 }
 
@@ -198,6 +268,16 @@ export function buildEnemy(type) {
       legs.push(add(g, new THREE.BoxGeometry(0.1, 0.42, 0.1).translate(0, -0.21, 0), dark, x, 0.46, z));
     }
     height = 1.15;
+  }
+
+  if (type === 'slime' || type === 'slimelet') {
+    const small = type === 'slimelet';
+    const r = small ? 0.38 : 0.62;
+    const gel = new THREE.MeshStandardMaterial({ color: '#7fe36a', emissive: '#1f6a12', emissiveIntensity: 0.6, roughness: 0.15, metalness: 0, transparent: true, opacity: 0.88, flatShading: true });
+    add(body, new THREE.IcosahedronGeometry(r, 1).scale(1, 0.78, 1).translate(0, r * 0.75, 0), gel, 0, 0, 0);
+    add(body, new THREE.IcosahedronGeometry(r * 0.45, 0).translate(0, r * 0.65, 0), mat('#3f9a2f'), 0, 0, -0.05, false);
+    eyes(body, '#1a2410', r * 0.95, r * 0.8, r * 0.28, small ? 0.05 : 0.075);
+    height = r * 1.5;
   }
 
   if (type === 'bat') {
@@ -244,11 +324,19 @@ const cyan = new THREE.Color('#5fd0ff');
 export function animateEnemy(m, e, time, dt, scale) {
   const speedK = e.slowT > 0 ? 1 - e.slowMul : 1;
   const ph = time * (e.def.speed * 3.2) * speedK + e.id;
+  const frozen = e.frozen > 0;
   if (m.mixer) {
     // Match the stride to the ground speed (the walk clip covers about 1.1 body heights per second).
-    m.actions.walk.timeScale = (e.def.speed * speedK) / (m.height * 0.75);
+    m.actions.walk.timeScale = frozen ? 0 : (e.def.speed * speedK) / (m.height * 0.75);
     m.mixer.update(dt);
-    for (const w of m.wings) if (w.aura) { w.aura.rotation.y = time; w.aura.material.opacity = 0.4 + Math.sin(time * 3) * 0.15; }
+    for (const w of m.wings) {
+      if (w.aura) { w.aura.rotation.y = time; w.aura.material.opacity = 0.4 + Math.sin(time * 3) * 0.15; }
+      if (w.bob) { w.bob.position.y += Math.sin(time * 3 + e.id) * 0.003; w.bob.rotation.y += dt * 2; }
+      if (w.blink) w.blink.visible = Math.sin(time * 10) > 0;
+    }
+  } else if (e.type === 'slime' || e.type === 'slimelet') {
+    const k = frozen ? 0 : Math.sin(ph * 1.6);
+    m.body.scale.set(1 + k * 0.1, 1 - k * 0.14, 1 + k * 0.1);
   } else if (e.flying) {
     m.body.position.y = Math.sin(ph * 0.8) * 0.2;
     for (const w of m.wings) if (w.pivot) w.pivot.rotation.z = w.side * Math.sin(ph * 3) * 0.9;
@@ -264,10 +352,10 @@ export function animateEnemy(m, e, time, dt, scale) {
   m.group.rotation.y += d * Math.min(1, dt * 8);
 
   const flash = e.hitFlash > 0 ? e.hitFlash / 0.12 : 0;
-  const slow = e.slowT > 0 ? 0.45 : 0;
+  const slow = frozen ? 1.6 : e.slowT > 0 ? 0.45 : 0;
   for (const mt of m.mats) {
     tint.copy(mt.userData.baseEmissive).multiplyScalar(mt.userData.baseIntensity);
-    if (slow) tint.lerp(cyan, slow * 0.5);
+    if (slow) tint.lerp(cyan, Math.min(1, slow * 0.5));
     if (flash) tint.lerp(white, flash * 0.8);
     mt.emissive.copy(tint);
     mt.emissiveIntensity = 1;

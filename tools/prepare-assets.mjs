@@ -21,8 +21,12 @@ const TD = [
   'tower-square-bottom-a', 'tower-square-middle-a', 'tower-square-roof-a',
   'weapon-ballista', 'weapon-cannon', 'weapon-ammo-arrow', 'weapon-ammo-cannonball',
   'detail-tree', 'detail-tree-large', 'detail-rocks', 'detail-crystal',
+  'wood-structure', 'wood-structure-high',
 ];
-const CHARS = ['character-zombie', 'character-robot', 'character-raider', 'character-knight'];
+const CHARS = [
+  'character-zombie', 'character-robot', 'character-raider', 'character-knight',
+  'character-alien', 'character-worker', 'character-female-c',
+];
 const KEEP_ANIMS = new Set(['idle', 'walk', 'sprint', 'die']);
 
 const io = new NodeIO();

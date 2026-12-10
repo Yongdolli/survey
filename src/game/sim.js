@@ -2,11 +2,14 @@
 // (see tools/balance.mjs). The renderer reads state and consumes `events`.
 import {
   DIFFICULTIES, TOWERS, ENEMIES, WAVES, SELL_RATE, BETWEEN_WAVES, METEOR, TILE,
-  CARDS, POSSESS, makePiece, hpScale,
+  CARDS, POSSESS, makePiece, hpScale, tierStats, tierCost, MAX_LEVEL, makeWave, EVENTS, ABILITY,
 } from './data.js';
-import {
-  Board, PORTAL, CRYSTAL, AIR_PATH, PORTAL_WORLD, tileToWorld, worldToTile, rng, inGrid, GRID_W,
-} from './map.js';
+import { Board, tileToWorld, worldToTile, rng, inGrid, GRID_W, MAPS, MAP_ORDER } from './map.js';
+
+// Today's date as a number like 20261210 (local time), for the daily challenge.
+export function todayKey(d = new Date()) {
+  return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+}
 
 let nextId = 1;
 const FLY_HEIGHT = 3.2;
@@ -14,11 +17,29 @@ const tmp = { x: 0, z: 0, dx: 1, dz: 0 };
 const NEIGH8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
 export class Game {
-  constructor(difficulty = 'normal', seed = (Math.random() * 1e9) | 0) {
-    this.difficulty = difficulty;
-    this.diff = DIFFICULTIES[difficulty];
+  // opts: { difficulty, map, mode: 'campaign' | 'endless' | 'daily', seed, unlocked: Set of achievement ids }
+  constructor(opts = {}, legacySeed) {
+    if (typeof opts === 'string') opts = { difficulty: opts, seed: legacySeed };
+    this.mode = opts.mode || 'campaign';
+    let seed = opts.seed ?? ((Math.random() * 1e9) | 0);
+    let mapId = opts.map || 'meadow';
+    this.difficulty = opts.difficulty || 'normal';
+    if (this.mode === 'daily') {
+      this.day = opts.day || todayKey();
+      seed = this.day * 7919;
+      const r = rng(seed + 3);
+      mapId = MAP_ORDER[Math.floor(r() * MAP_ORDER.length)];
+      this.difficulty = 'normal';
+    }
+    this.seed = seed;
+    this.unlocked = opts.unlocked || new Set();
+    this.diff = DIFFICULTIES[this.difficulty];
     this.rand = rng(seed);
-    this.board = new Board();
+    this.board = new Board(mapId);
+    this.mapId = this.board.mapId;
+    this.waveCache = [];
+    this.event = null;
+    this.tally = { wallKills: 0, possessKills: 0, meteorBest: 0, golden: 0, branches: new Set(), specials: 0, maxTowers: 0 };
     this.gold = this.diff.gold;
     this.lives = this.diff.lives;
     this.maxLives = this.diff.lives;
@@ -45,11 +66,25 @@ export class Game {
     this.possessed = null;
     this.possessCd = 0;
     this.shardQueue = [];
+    if (this.mode === 'daily') {
+      // Everyone starts the day with the same blessing.
+      const pool = Object.keys(CARDS).filter((id) => !CARDS[id].tower && !CARDS[id].locked && CARDS[id].max >= 1);
+      const r = rng(seed + 11);
+      this.dailyCard = pool[Math.floor(r() * pool.length)];
+      this.mods[this.dailyCard] = 1;
+      if (this.dailyCard === 'shield') { this.lives += 5; this.maxLives += 5; }
+    }
     this.openDraft();
   }
 
+  get mapName() { return MAPS[this.mapId].name; }
+  wave(i) {
+    if (!this.waveCache[i]) this.waveCache[i] = makeWave(i, rng(this.seed + 101 + i * 31));
+    return this.waveCache[i];
+  }
+
   emit(t, data = {}) { this.events.push({ t, ...data }); }
-  get totalWaves() { return WAVES.length; }
+  get totalWaves() { return this.mode === 'endless' ? Infinity : WAVES.length; }
   has(id) { return this.mods[id] || 0; }
   key(c, r) { return r * GRID_W + c; }
 
@@ -64,7 +99,7 @@ export class Game {
     const opts = [];
     const pieceRoom = this.pieces.length < 3;
     const owned = new Set(this.towers.map((t) => t.type));
-    const pool = Object.entries(CARDS).filter(([id, c]) => this.has(id) < c.max);
+    const pool = Object.entries(CARDS).filter(([id, c]) => this.has(id) < c.max && (!c.locked || this.unlocked.has(c.locked)));
     const pickBlessing = () => {
       const avail = pool.filter(([id]) => !opts.some((o) => o.id === id));
       if (!avail.length) return null;
@@ -111,7 +146,7 @@ export class Game {
 
   // ---------- Towers ----------
   costMul() { return this.has('discount') ? 0.85 : 1; }
-  towerCost(type, level = 0) { return Math.round(TOWERS[type].levels[level].cost * this.costMul()); }
+  towerCost(type, level = 0, branch = 'a') { return Math.round(tierCost(type, level, branch) * this.costMul()); }
 
   enemyCells() {
     const cells = [];
@@ -149,26 +184,31 @@ export class Game {
       id: nextId++, type, def: TOWERS[type], c, r, x, z,
       level: 0, spent: cost, cooldown: 0.2, mode: 'first',
       dealt: 0, kills: 0, aim: null, fireFlash: 0, syn: new Set(), manualCd: 0,
+      branch: null, jam: 0, focusId: 0, focus: 0,
     };
     this.towers.push(t);
     this.towerAt.set(this.key(c, r), t);
     this.board.setBlock(c, r, true);
     this.refreshSynergies();
+    this.tally.maxTowers = Math.max(this.tally.maxTowers, this.towers.length);
     this.emit('build', { tower: t });
     return t;
   }
 
-  upgradeCost(t) {
-    const next = t.def.levels[t.level + 1];
-    return next ? Math.round(next.cost * this.costMul()) : null;
+  // The next level up is a choice of two branches when it is the top level.
+  needsBranch(t) { return t.level + 1 === MAX_LEVEL; }
+  upgradeCost(t, branch = 'a') {
+    if (t.level >= MAX_LEVEL) return null;
+    return Math.round(tierCost(t.type, t.level + 1, branch) * this.costMul());
   }
 
-  upgrade(t) {
-    const cost = this.upgradeCost(t);
+  upgrade(t, branch = 'a') {
+    const cost = this.upgradeCost(t, branch);
     if (cost == null || this.gold < cost || this.state !== 'playing') return false;
     this.gold -= cost;
     t.spent += cost;
     t.level++;
+    if (t.level === MAX_LEVEL) { t.branch = branch; this.tally.branches.add(t.type + branch); }
     this.refreshSynergies();
     this.emit('upgrade', { tower: t });
     return true;
@@ -223,9 +263,10 @@ export class Game {
 
   // Effective stats after level, cards, synergies and terrain.
   stats(t) {
-    const s = t.def.levels[t.level];
+    const s = tierStats(t.type, t.level, t.branch);
     const o = { ...s };
     let dmg = s.dmg * (1 + 0.12 * this.has('training'));
+    if (t.type === 'arcane' && this.event?.id === 'storm') dmg *= 1.3;
     if (t.syn.has('vein')) dmg *= 1.3;
     if (t.type === 'frost' && this.has('deepCold')) { dmg *= 1.5; o.slow = Math.min(0.8, s.slow + 0.15); }
     if (t.type === 'arcane') {
@@ -234,22 +275,22 @@ export class Game {
     }
     if (t.type === 'cannon' && this.has('bigShell')) o.splash = s.splash * 1.35;
     if (t.syn.has('volley')) o.rate = s.rate * 1.2;
-    o.range = s.range * (1 + 0.1 * this.has('precision'));
+    o.range = s.range * (1 + 0.1 * this.has('precision')) * (this.event?.id === 'fog' ? 0.8 : 1);
     o.dmg = Math.round(dmg * 10) / 10;
     return o;
   }
 
   // ---------- Waves ----------
   wavePreview(index = this.waveIndex + 1) {
-    const wave = WAVES[index];
-    if (!wave) return [];
+    if (index >= this.totalWaves) return [];
+    const wave = this.wave(index);
     const counts = {};
     for (const g of wave) counts[g.type] = (counts[g.type] || 0) + g.count;
     return Object.entries(counts).map(([type, count]) => ({ type, count }));
   }
 
   canCallWave() {
-    return this.state === 'playing' && !this.draft && this.spawners.length === 0 && this.waveIndex + 1 < WAVES.length;
+    return this.state === 'playing' && !this.draft && this.spawners.length === 0 && this.waveIndex + 1 < this.totalWaves;
   }
 
   startNextWave(early = true) {
@@ -263,18 +304,31 @@ export class Game {
     this.countdown = null;
     const w = this.waveIndex;
     this.aliveByWave.set(w, 0);
-    for (const g of WAVES[w]) {
+    const groups = [...this.wave(w)];
+    const boss = groups.some((g) => ENEMIES[g.type].boss);
+    // Some waves bring a twist. The roll comes from the run's seed, so the daily is the same for all.
+    this.event = null;
+    const er = rng(this.seed + 977 + w * 13)();
+    const chance = this.mode === 'daily' ? 0.45 : 0.3;
+    if (w >= 2 && !boss && er < chance) {
+      const ids = Object.keys(EVENTS);
+      const id = ids[Math.floor((er / chance) * ids.length) % ids.length];
+      this.event = { id, wave: w };
+      if (id === 'gold') groups.push({ type: 'golden', count: 1, every: 1, delay: 5 });
+    }
+    for (const g of groups) {
       this.spawners.push({ ...g, wave: w, left: g.count, timer: g.delay || 0 });
       this.aliveByWave.set(w, this.aliveByWave.get(w) + g.count);
     }
-    const boss = WAVES[w].some((g) => ENEMIES[g.type].boss);
-    this.emit('waveStart', { wave: w, bonus, boss });
+    this.emit('waveStart', { wave: w, bonus, boss, event: this.event });
     return true;
   }
 
   spawnEnemy(type, wave, from = null) {
     const def = ENEMIES[type];
-    const hp = Math.round(def.hp * hpScale(wave) * this.diff.hp);
+    // Endless waves past the campaign get tougher faster.
+    const extra = wave >= WAVES.length ? Math.pow(1.07, wave - WAVES.length + 1) : 1;
+    const hp = Math.round(def.hp * hpScale(wave) * this.diff.hp * extra);
     const e = {
       id: nextId++, type, def, wave,
       hp, maxHp: hp, armor: def.armor, flying: !!def.flying,
@@ -282,9 +336,12 @@ export class Game {
       slowMul: 0, slowT: 0, burn: null,
       reward: Math.round(def.reward * this.diff.reward * (1 + wave * 0.03) * (this.has('bounty') ? 1.25 : 1)),
       lives: def.lives, alive: true, pos: { x: 0, y: 0, z: 0 }, dir: { x: 1, z: 0 },
-      summonStage: 0, hitFlash: 0, remaining: 0,
+      summonStage: 0, hitFlash: 0, remaining: 0, shield: 0, frozen: 0,
+      abilityT: 1 + this.rand() * 2,
       off: { x: (this.rand() - 0.5) * 0.7, z: (this.rand() - 0.5) * 0.7 },
     };
+    if (this.event?.id === 'fog') e.reward = Math.round(e.reward * 1.25);
+    if (this.has('midas')) e.reward = Math.round(e.reward * 1.1);
     if (e.flying) {
       e.dist = 0;
       this.placeFlyer(e);
@@ -292,8 +349,9 @@ export class Game {
       e.c = from.c; e.r = from.r; e.tc = from.tc; e.tr = from.tr;
       e.pos.x = from.pos.x + (this.rand() - 0.5) * 1.2; e.pos.z = from.pos.z + (this.rand() - 0.5) * 1.2;
     } else {
-      e.c = e.tc = PORTAL.c; e.r = e.tr = PORTAL.r;
-      e.pos.x = PORTAL_WORLD.x - 2.2; e.pos.z = PORTAL_WORLD.z + e.off.z;
+      const P = this.board.portal, PW = this.board.portalWorld;
+      e.c = e.tc = P.c; e.r = e.tr = P.r;
+      e.pos.x = PW.x - 2.2; e.pos.z = PW.z + e.off.z;
     }
     this.updateRemaining(e);
     this.enemies.push(e);
@@ -302,13 +360,13 @@ export class Game {
   }
 
   placeFlyer(e) {
-    AIR_PATH.sample(e.dist, tmp);
+    this.board.airPath.sample(e.dist, tmp);
     e.pos.x = tmp.x; e.pos.z = tmp.z; e.pos.y = FLY_HEIGHT;
     e.dir.x = tmp.dx; e.dir.z = tmp.dz;
   }
 
   updateRemaining(e) {
-    if (e.flying) { e.remaining = AIR_PATH.length - e.dist; return; }
+    if (e.flying) { e.remaining = this.board.airPath.length - e.dist; return; }
     const d = this.board.dist[this.key(e.tc, e.tr)];
     const w = tileToWorld(e.tc, e.tr);
     e.remaining = Math.max(0, d) * TILE + Math.hypot(w.x - e.pos.x, w.z - e.pos.z);
@@ -321,7 +379,8 @@ export class Game {
   }
 
   effSpeed(e) {
-    return e.speed * (e.slowT > 0 ? 1 - e.slowMul : 1) * (e.flying ? 1 : this.terrainMul(e));
+    if (e.frozen > 0) return 0;
+    return e.speed * (e.slowT > 0 ? 1 - e.slowMul : 1) * (e.flying ? 1 : this.terrainMul(e)) * (this.event?.id === 'storm' ? 1.2 : 1);
   }
 
   // Returns true if the enemy reached the crystal.
@@ -329,7 +388,7 @@ export class Game {
     let move = this.effSpeed(e) * dt;
     for (let guard = 0; guard < 3 && move > 0; guard++) {
       const w = tileToWorld(e.tc, e.tr);
-      const center = e.tc === CRYSTAL.c && e.tr === CRYSTAL.r;
+      const center = e.tc === this.board.crystal.c && e.tr === this.board.crystal.r;
       const tx = w.x + (center ? 0 : e.off.x), tz = w.z + (center ? 0 : e.off.z);
       const dx = tx - e.pos.x, dz = tz - e.pos.z;
       const d = Math.hypot(dx, dz);
@@ -353,7 +412,13 @@ export class Game {
   // ---------- Combat ----------
   damage(e, amount, kind, source, opts = {}) {
     if (!e.alive) return;
-    if (kind === 'phys') amount *= 1 - e.armor;
+    if (kind === 'phys' && !opts.pierce) amount *= 1 - e.armor;
+    if (e.shield > 0) {
+      const absorbed = Math.min(e.shield, amount);
+      e.shield -= absorbed;
+      amount -= absorbed;
+      if (e.shield <= 0) this.emit('shieldBreak', { enemy: e });
+    }
     e.hp -= amount;
     if (!opts.silent) e.hitFlash = 0.12;
     if (source) source.dealt += amount;
@@ -368,8 +433,54 @@ export class Game {
       this.gold += e.reward;
       this.goldEarned += e.reward;
       if (source) source.kills++;
+      if (source && this.possessed && this.possessed.tower === source) this.tally.possessKills++;
+      if (opts.wall) this.tally.wallKills++;
+      if (e.def.golden) this.tally.golden++;
       if (this.has('shards') && e.slowT > 0) this.shardQueue.push({ x: e.pos.x, z: e.pos.z, wave: e.wave });
       this.emit('death', { enemy: e });
+      if (e.def.split) {
+        for (let i = 0; i < 2; i++) {
+          const m = this.spawnEnemy(e.def.split, e.wave, e);
+          this.aliveByWave.set(e.wave, this.aliveByWave.get(e.wave) + 1);
+          m.summoned = true;
+        }
+      }
+    }
+  }
+
+  freeze(e, time) {
+    if (e.def.boss) this.slow(e, 0.7, time);
+    else e.frozen = Math.max(e.frozen, time);
+  }
+
+  // Shamans, healers and saboteurs act on a timer.
+  ability(e, dt) {
+    const d = e.def;
+    if (!d.shield && !d.heal && !d.sabotage) return;
+    e.abilityT -= dt;
+    if (e.abilityT > 0 || e.frozen > 0) return;
+    if (d.shield) {
+      const A = ABILITY.shield;
+      e.abilityT = A.every;
+      const near = this.enemies.filter((o) => o !== e && o.alive && o.shield <= 0 && Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) < A.radius).slice(0, A.max);
+      for (const o of near) o.shield = o.maxHp * A.amount;
+      if (near.length) this.emit('shield', { enemy: e, targets: near });
+    } else if (d.heal) {
+      const A = ABILITY.heal;
+      e.abilityT = A.every;
+      const near = this.enemies.filter((o) => o.alive && o.hp < o.maxHp && Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) < A.radius);
+      for (const o of near) o.hp = Math.min(o.maxHp, o.hp + o.maxHp * A.amount);
+      if (near.length) this.emit('heal', { enemy: e, targets: near });
+    } else if (d.sabotage) {
+      const A = ABILITY.sabotage;
+      let best = null, bd = A.radius;
+      for (const t of this.towers) {
+        if (t.jam > 0 || (this.possessed && this.possessed.tower === t)) continue;
+        const dd = Math.hypot(t.x - e.pos.x, t.z - e.pos.z);
+        if (dd < bd) { bd = dd; best = t; }
+      }
+      if (best) { best.jam = A.time; e.abilityT = A.every; this.emit('jam', { enemy: e, tower: best }); }
+      else e.abilityT = 0.5;
     }
   }
 
@@ -418,7 +529,7 @@ export class Game {
 
   shootArrow(t, target, dmg, point = null) {
     const p = {
-      id: nextId++, kind: 'arrow', tower: t, target, dmg, dmgKind: t.def.kind,
+      id: nextId++, kind: 'arrow', tower: t, target, dmg, dmgKind: t.def.kind, pierce: !!this.stats(t).pierce,
       pos: { x: t.x, y: 2.2 + t.level * 0.4, z: t.z }, speed: 30,
       last: target ? { ...target.pos } : { x: point.x, y: 0.3, z: point.z },
     };
@@ -427,11 +538,11 @@ export class Game {
     this.emit('shoot', { tower: t, projectile: p });
   }
 
-  shootShell(t, to, s, dmg) {
+  shootShell(t, to, s, dmg, big = false) {
     const dist = Math.hypot(to.x - t.x, to.z - t.z);
     const T = 0.55 + dist / 22;
     const p = {
-      id: nextId++, kind: 'shell', tower: t, dmg, splash: s.splash, dmgKind: t.def.kind,
+      id: nextId++, kind: 'shell', tower: t, dmg, splash: s.splash * (big ? 2 : 1), dmgKind: t.def.kind, cluster: s.cluster || 0, big,
       from: { x: t.x, y: 1.8 + t.level * 0.3, z: t.z }, to: { x: to.x, y: 0, z: to.z }, t: 0, T,
       pos: { x: t.x, y: 1.8, z: t.z },
     };
@@ -463,6 +574,15 @@ export class Game {
     hits.forEach((e, i) => this.damage(e, dmg * Math.pow(0.85, i), 'magic', t));
   }
 
+  // Focus beam: hitting the same enemy again and again stacks up damage.
+  beam(t, target, dmg) {
+    if (t.focusId === target.id) t.focus = Math.min(6, t.focus + 1);
+    else { t.focusId = target.id; t.focus = 0; }
+    const k = 1 + 0.35 * t.focus;
+    this.emit('beam', { tower: t, target, power: t.focus / 6 });
+    this.damage(target, dmg * k, 'magic', t);
+  }
+
   frostBlast(t, cx, cz, radius, s, dmg) {
     let any = false;
     for (const e of [...this.enemies]) {
@@ -470,6 +590,7 @@ export class Game {
       if ((e.pos.x - cx) ** 2 + (e.pos.z - cz) ** 2 > radius * radius) continue;
       any = true;
       this.slow(e, s.slow, s.slowTime);
+      if (s.freeze && !e.def.boss && this.rand() < s.freeze) { e.frozen = Math.max(e.frozen, 1.2); this.emit('frozen', { enemy: e }); }
       this.damage(e, dmg, 'magic', t);
     }
     return any;
@@ -498,7 +619,8 @@ export class Game {
       const dist = Math.hypot(target.pos.x - t.x, target.pos.z - t.z);
       this.shootShell(t, this.leadPoint(target, 0.55 + dist / 22), s, s.dmg);
     } else if (atk === 'chain') {
-      this.chain(t, target, s, s.dmg);
+      if (s.ramp) this.beam(t, target, s.dmg);
+      else this.chain(t, target, s, s.dmg);
     }
     t.fireFlash = 1;
     return true;
@@ -509,7 +631,7 @@ export class Game {
     let dmg = p.dmg;
     if (this.has('crit') && this.rand() < 0.25) { dmg *= 2.5; this.emit('crit', { pos: { ...e.pos } }); }
     if (p.tower.syn.has('iceArrow')) this.slow(e, 0.25, 1);
-    this.damage(e, dmg, p.dmgKind, p.tower);
+    this.damage(e, dmg, p.dmgKind, p.tower, { pierce: p.pierce });
   }
 
   updateProjectiles(dt) {
@@ -547,7 +669,18 @@ export class Game {
             this.damage(e, dmg, p.dmgKind, p.tower);
             if (this.has('burn') && e.alive) e.burn = { dps: (p.dmg * 0.5) / 2.5, t: 2.5, src: p.tower };
           }
-          this.emit('explode', { pos: p.to, radius: p.splash });
+          this.emit('explode', { pos: p.to, radius: p.splash, small: !!p.bomblet, big: p.big });
+          for (let i = 0; i < p.cluster; i++) {
+            // Bomblets scatter around the blast.
+            const a = (i / p.cluster) * Math.PI * 2 + this.rand();
+            const r = p.splash * 0.9 + this.rand() * 1.2;
+            const to = { x: p.to.x + Math.cos(a) * r, y: 0, z: p.to.z + Math.sin(a) * r };
+            this.projectiles.push({
+              id: nextId++, kind: 'shell', tower: p.tower, dmg: p.dmg * 0.5, splash: 1.7, dmgKind: p.dmgKind, cluster: 0, bomblet: true,
+              from: { x: p.to.x, y: 0.4, z: p.to.z }, to, t: 0, T: 0.38, pos: { x: p.to.x, y: 0.4, z: p.to.z },
+            });
+            this.emit('shoot', { tower: p.tower, projectile: this.projectiles.at(-1), bomblet: true });
+          }
         }
       }
     }
@@ -572,12 +705,16 @@ export class Game {
       m.t -= dt;
       if (m.t <= 0) {
         m.done = true;
-        const dmg = METEOR.dmg * (1 + 0.12 * Math.max(0, this.waveIndex)) * (this.has('meteorMaster') ? 1.3 : 1);
+        const dmg = METEOR.dmg * (1 + 0.12 * Math.max(0, this.waveIndex)) * (this.has('meteorMaster') ? 1.3 : 1) * (this.has('thunderMeteor') ? 1.5 : 1);
+        const before = this.kills;
         for (const e of [...this.enemies]) {
           if (!e.alive) continue;
           const d = Math.hypot(e.pos.x - m.x, e.pos.z - m.z);
-          if (d <= METEOR.radius) this.damage(e, dmg * (1 - 0.4 * d / METEOR.radius), 'magic', null);
+          if (d > METEOR.radius) continue;
+          this.damage(e, dmg * (1 - 0.4 * d / METEOR.radius), 'magic', null);
+          if (e.alive && this.has('thunderMeteor')) this.freeze(e, 2);
         }
+        this.tally.meteorBest = Math.max(this.tally.meteorBest, this.kills - before);
         this.emit('meteorImpact', { meteor: m, radius: METEOR.radius });
       }
     }
@@ -591,7 +728,7 @@ export class Game {
 
   possess(t) {
     if (!this.canPossess() || !this.towers.includes(t)) return false;
-    this.possessed = { tower: t, t: this.possessDuration(), max: this.possessDuration() };
+    this.possessed = { tower: t, t: this.possessDuration(), max: this.possessDuration(), special: this.has('ace') ? 2 : 1 };
     t.manualCd = 0;
     this.emit('possess', { tower: t });
     return true;
@@ -623,7 +760,7 @@ export class Game {
     const s = this.stats(t);
     const reach = s.range * 1.7;
     if (Math.hypot(aim.x - t.x, aim.z - t.z) > reach) { this.emit('tooFar', { tower: t }); return false; }
-    const dmg = s.dmg * POSSESS.dmg;
+    const dmg = s.dmg * this.possessDmg();
     let enemy = aim.enemy && aim.enemy.alive && this.canHit(t, aim.enemy) ? aim.enemy : null;
     t.aim = { x: aim.x, z: aim.z };
     if (t.type === 'arrow') {
@@ -653,6 +790,52 @@ export class Game {
     return true;
   }
 
+  possessDmg() { return this.has('ace') ? 3.5 : POSSESS.dmg; }
+
+  // The one big move of a ride. aim: { x, z }
+  manualSpecial(aim) {
+    const P = this.possessed;
+    if (!P || this.draft || P.special <= 0) return false;
+    const t = P.tower;
+    const s = this.stats(t);
+    const reach = s.range * 1.7;
+    const k = this.possessDmg() / POSSESS.dmg;
+    P.special--;
+    this.tally.specials++;
+    if (t.type === 'arrow') {
+      let dx = aim.x - t.x, dz = aim.z - t.z;
+      const len = Math.hypot(dx, dz) || 1;
+      dx /= len; dz /= len;
+      const to = { x: t.x + dx * reach * 1.3, z: t.z + dz * reach * 1.3 };
+      for (const e of [...this.enemies]) {
+        if (!this.canHit(t, e)) continue;
+        const along = (e.pos.x - t.x) * dx + (e.pos.z - t.z) * dz;
+        if (along < 0 || along > reach * 1.3) continue;
+        const side = Math.abs((e.pos.x - t.x) * dz - (e.pos.z - t.z) * dx);
+        if (side < 1.4) this.damage(e, s.dmg * 6 * k, 'phys', t, { pierce: true });
+      }
+      this.emit('pierceShot', { tower: t, to });
+    } else if (t.type === 'cannon') {
+      this.shootShell(t, aim, s, s.dmg * 5 * k, true);
+    } else if (t.type === 'frost') {
+      const r = s.range * 1.4;
+      for (const e of [...this.enemies]) {
+        if (!this.canHit(t, e) || Math.hypot(e.pos.x - t.x, e.pos.z - t.z) > r) continue;
+        this.freeze(e, 2.5);
+        this.damage(e, s.dmg * 4 * k, 'magic', t);
+      }
+      this.emit('deepFreeze', { tower: t, radius: r });
+    } else if (t.type === 'arcane') {
+      const near = this.enemies.filter((e) => this.canHit(t, e) && Math.hypot(e.pos.x - t.x, e.pos.z - t.z) <= reach)
+        .sort((a, b) => a.remaining - b.remaining).slice(0, 8);
+      this.emit('smite', { tower: t, points: near.map((e) => ({ x: e.pos.x, y: e.pos.y + 0.6, z: e.pos.z })) });
+      for (const e of near) this.damage(e, s.dmg * 3 * k, 'magic', t);
+    }
+    t.fireFlash = 1;
+    this.emit('special', { tower: t });
+    return true;
+  }
+
   // ---------- Main update ----------
   update(dt) {
     if (this.state !== 'playing' || this.draft) return;
@@ -677,6 +860,8 @@ export class Game {
     for (const e of this.enemies) {
       if (!e.alive) continue;
       if (e.slowT > 0) e.slowT -= dt;
+      if (e.frozen > 0) e.frozen -= dt;
+      this.ability(e, dt);
       e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.burn) {
         this.damage(e, e.burn.dps * dt, 'magic', e.burn.src, { silent: true });
@@ -687,7 +872,7 @@ export class Game {
       let arrived;
       if (e.flying) {
         e.dist += this.effSpeed(e) * dt;
-        arrived = e.dist >= AIR_PATH.length;
+        arrived = e.dist >= this.board.airPath.length;
         if (!arrived) this.placeFlyer(e);
       } else {
         arrived = this.moveGround(e, dt);
@@ -718,7 +903,7 @@ export class Game {
         if (!e.alive) continue;
         const k = Math.max(0, Math.min(1, ((e.pos.x - ax) * lx + (e.pos.z - az) * lz) / len2));
         const d = Math.hypot(ax + lx * k - e.pos.x, az + lz * k - e.pos.z);
-        if (d < 0.9) { this.damage(e, dps * dt, 'magic', w.a, { silent: true }); w.active = true; }
+        if (d < 0.9) { this.damage(e, dps * dt, 'magic', w.a, { silent: true, wall: true }); w.active = true; }
       }
     }
 
@@ -726,6 +911,7 @@ export class Game {
     for (const t of this.towers) {
       t.fireFlash = Math.max(0, t.fireFlash - dt * 4);
       if (t === ctrl) { t.manualCd = Math.max(0, t.manualCd - dt); continue; }
+      if (t.jam > 0) { t.jam -= dt; if (t.jam <= 0) this.emit('unjam', { tower: t }); continue; }
       t.cooldown -= dt;
       if (t.cooldown <= 0) {
         if (this.fire(t)) t.cooldown = 1 / this.stats(t).rate;
@@ -757,15 +943,17 @@ export class Game {
       if (alive <= 0 && !this.clearedWaves.has(w) && !this.spawners.some((s) => s.wave === w)) {
         this.clearedWaves.add(w);
         let bonus = 20 + (w + 1) * 4;
+        if (this.has('midas')) bonus = Math.round(bonus * 1.5);
         if (this.has('interest')) bonus += Math.min(60, Math.floor(this.gold * 0.1));
         this.gold += bonus;
+        if (this.event && this.event.wave === w) this.event = null;
         this.emit('waveClear', { wave: w, bonus });
-        if (w < WAVES.length - 1) this.openDraft();
+        if (w < this.totalWaves - 1) this.openDraft();
       }
     }
 
     if (this.spawners.length === 0 && this.enemies.length === 0) {
-      if (this.waveIndex >= WAVES.length - 1) {
+      if (this.waveIndex >= this.totalWaves - 1) {
         this.state = 'won';
         if (this.possessed) this.unpossess();
         this.emit('win');
@@ -778,6 +966,11 @@ export class Game {
       }
     }
   }
+
+  // Waves fully beaten.
+  get cleared() { return this.clearedWaves.size; }
+  // Ranking score: waves beaten first, then lives left.
+  score() { return this.cleared * 100 + (this.state === 'lost' ? 0 : this.lives); }
 
   stars() {
     if (this.state !== 'won') return 0;
