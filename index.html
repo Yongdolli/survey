@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>하늘섬 수호자</title>
+<meta name="claude:search" content="하늘섬 수호자는 브라우저에서 바로 하는 3D 타워 디펜스 게임입니다. 구름 위에 떠 있는 섬에 석궁탑, 대포탑, 서리탑, 비전탑을 세우고 업그레이드해서 포털에서 몰려오는 고블린, 늑대, 골렘, 박쥐와 보스를 15웨이브 동안 막아 수정을 지킵니다. 로우폴리 판타지 그래픽에 빛나는 마법 효과와 유성 스킬이 있는 tower defense 전략 게임입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Jua&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="c"></canvas>
+  <div id="overlay"></div>
+
+  <div id="loading" class="screen show">
+    <div class="load-card"><div class="load-title">하늘섬 수호자</div><div class="load-bar"><i></i></div><div class="load-text">섬을 띄우는 중…</div></div>
+  </div>
+
+  <div id="hud" hidden>
+    <div class="top">
+      <div class="res">
+        <div class="pill lives" title="생명: 0이 되면 패배"><span class="ic" data-icon="heart"></span><b id="lives">20</b></div>
+        <div class="pill gold" title="골드"><span class="ic" data-icon="coin"></span><b id="gold">0</b></div>
+      </div>
+      <div class="wavebox">
+        <div class="wave-label">웨이브 <b id="waveNo">0</b><span>/<i id="waveMax">15</i></span></div>
+        <div class="preview" id="preview" aria-label="다음 웨이브 적 구성"></div>
+        <button id="nextBtn" class="btn primary"><span id="nextText">웨이브 시작</span></button>
+      </div>
+      <div class="ctrl">
+        <button id="speedBtn" class="btn icon" title="배속 (F)"><b id="speedText">1×</b></button>
+        <button id="pauseBtn" class="btn icon" title="일시정지 (Space)"><span class="ic" data-icon="pause"></span></button>
+        <button id="soundBtn" class="btn icon" title="소리 켜기/끄기"><span class="ic" data-icon="sound"></span></button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+    <div id="hint" class="hint"></div>
+
+    <aside id="panel" class="panel" hidden>
+      <div class="p-head">
+        <img id="pImg" alt="">
+        <div><div id="pName" class="p-name"></div><div id="pLevel" class="p-level"></div></div>
+        <button id="pClose" class="btn icon small" title="닫기 (Esc)" aria-label="닫기"><span class="ic" data-icon="close"></span></button>
+      </div>
+      <div id="pStats" class="p-stats"></div>
+      <div id="pModeWrap" class="p-mode-wrap"><div class="p-sub">공격 대상</div><div id="pMode" class="seg"></div></div>
+      <div id="pRecord" class="p-record"></div>
+      <div class="p-actions">
+        <button id="pUp" class="btn primary"></button>
+        <button id="pSell" class="btn"></button>
+      </div>
+    </aside>
+
+    <div class="bottom">
+      <div class="build" id="build"></div>
+    </div>
+    <div id="tip" class="tip" hidden></div>
+  </div>
+
+  <div id="menu" class="screen">
+    <div class="menu-card">
+      <div class="logo">하늘섬 수호자</div>
+      <p class="tag">구름 위 떠 있는 섬의 수정을 노리고 그림자 군단이 몰려와요. 포탑을 세우고 키워서 15번의 공격을 막아 내세요.</p>
+      <div class="diff" id="diff"></div>
+      <button id="startBtn" class="btn primary big">시작하기</button>
+      <details class="howto">
+        <summary>조작법</summary>
+        <ul>
+          <li><b>설치</b> 아래 포탑을 고르고 빈 땅을 클릭 (휴대폰은 두 번 탭)</li>
+          <li><b>카메라</b> 드래그로 회전, 휠이나 두 손가락으로 확대, 오른쪽 드래그로 이동</li>
+          <li><b>단축키</b> 1~4 포탑, Q 유성, U 업그레이드, X 판매, F 배속, Space 일시정지</li>
+          <li><b>팁</b> 대포는 공중을 못 맞혀요. 골렘은 갑옷이 있어서 서리탑과 비전탑이 잘 통해요</li>
+        </ul>
+      </details>
+    </div>
+  </div>
+
+  <div id="pause" class="screen" hidden>
+    <div class="menu-card small">
+      <div class="logo s">일시정지</div>
+      <div class="toggles">
+        <label><input type="checkbox" id="optSfx"> 효과음</label>
+        <label><input type="checkbox" id="optMusic"> 배경음악</label>
+      </div>
+      <button id="resumeBtn" class="btn primary big">계속하기</button>
+      <button id="restartBtn" class="btn big">다시 시작</button>
+      <button id="menuBtn" class="btn big">메인 메뉴</button>
+    </div>
+  </div>
+
+  <div id="end" class="screen" hidden>
+    <div class="menu-card small">
+      <div id="endTitle" class="logo s"></div>
+      <div id="endStars" class="stars"></div>
+      <p id="endMsg" class="tag"></p>
+      <div id="endStats" class="end-stats"></div>
+      <button id="againBtn" class="btn primary big">다시 하기</button>
+      <button id="endMenuBtn" class="btn big">메인 메뉴</button>
+    </div>
+  </div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

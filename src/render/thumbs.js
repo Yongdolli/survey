@@ -1,0 +1,53 @@
+// Renders small portrait images of towers and enemies for the UI, using the real models.
+import * as THREE from 'three';
+import { buildTower, buildEnemy } from './models.js';
+
+export function makeThumbnails() {
+  const size = 160;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+  } catch {
+    return { tower: {}, enemy: {} };
+  }
+  renderer.setSize(size, size, false);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.setClearColor(0x000000, 0);
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight('#dfeaff', '#7a5a3a', 1.6));
+  const sun = new THREE.DirectionalLight('#fff0dc', 2.6);
+  sun.position.set(3, 6, 4);
+  scene.add(sun);
+  const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+
+  function shot(obj, height, yaw = -0.6) {
+    obj.rotation.y = yaw;
+    scene.add(obj);
+    const d = height * 2.25 + 1.2;
+    cam.position.set(0, height * 0.75 + d * 0.32, d);
+    cam.lookAt(0, height * 0.48, 0);
+    renderer.render(scene, cam);
+    const url = canvas.toDataURL('image/png');
+    scene.remove(obj);
+    return url;
+  }
+
+  const tower = {};
+  for (const type of ['arrow', 'cannon', 'frost', 'arcane']) {
+    const p = buildTower(type, 1);
+    if (p.head) p.head.rotation.y = 0.9;
+    const box = new THREE.Box3().setFromObject(p.group);
+    tower[type] = shot(p.group, box.max.y);
+  }
+  const enemy = {};
+  for (const type of ['goblin', 'wolf', 'golem', 'bat', 'ogre', 'king']) {
+    const m = buildEnemy(type);
+    if (type === 'bat') m.body.position.y = 0.5;
+    enemy[type] = shot(m.group, Math.max(1, m.height), 0.5);
+  }
+  renderer.dispose();
+  renderer.forceContextLoss?.();
+  return { tower, enemy };
+}
