@@ -12,6 +12,7 @@ import { Game } from './game/sim.js';
 import { TOWER_ORDER, METEOR, POSSESS, ENEMIES } from './game/data.js';
 import { worldToTile, inGrid, tileToWorld, Board } from './game/map.js';
 import { progress, submitScore, topScores } from './progress.js';
+import { stageOf, stageReward } from './game/stages.js';
 
 const canvas = document.getElementById('c');
 await loadAssets();
@@ -23,7 +24,7 @@ const view = createView(ctx, island, fx, audio);
 const thumbs = makeThumbnails();
 
 let game = null;
-let runOpts = { mode: 'campaign', map: 'meadow', diff: 'normal' };
+let runOpts = { mode: 'stage', stage: 1, map: 'meadow' };
 let paused = false;
 let speed = 1;
 let placing = null;       // tower type, 'meteor', 'piece:<index>' or null
@@ -44,7 +45,10 @@ const PROBLEM = {
   forest: '숲에는 지을 수 없어요',
   enemy: '적이 지나가는 중이에요',
   route: '길을 완전히 막을 수는 없어요',
+  hero: '영웅이 서 있는 자리예요',
+  taken: '이미 무언가 있는 자리예요',
 };
+const heroHint = touchMode ? '영웅을 내려놓을 칸을 탭하고, 한 번 더 탭하세요' : '영웅을 내려놓을 빈 땅을 클릭하세요 · Esc로 취소';
 
 // ---------- UI handlers ----------
 const hud = createHud(thumbs, {
@@ -100,11 +104,22 @@ const hud = createHud(thumbs, {
     syncAudioUi();
   },
   start(sel) { audio.init(); runOpts = sel; startGame(); },
+  heroCard() {
+    audio.init();
+    if (!game || !game.hero || game.possessed) return;
+    if (!game.hero.placed) { if (placing === 'hero') cancelPlacing(); else beginHeroPlacing(); return; }
+    heroSkill();
+  },
+  heroSkill() { heroSkill(); },
+  heroMove() { if (game && game.hero && game.hero.placed) beginHeroPlacing(); },
+  error() { audio.init(); audio.play('error'); },
+  levelUp() { audio.init(); audio.play('levelUp'); },
+  summon(rarity) { audio.init(); audio.play(rarity === 'legendary' ? 'legend' : 'summon'); },
   restart() { startGame(); },
   toMenu() { toMenu(); },
-  upgrade(branch = 'a') { if (selected && game.upgrade(selected, branch)) hud.setSelected(selected); else audio.play('error'); },
+  upgrade(path = 'a') { if (selected && !selected.isHero && path && game.upgrade(selected, path)) hud.setSelected(selected); else audio.play('error'); },
   special() { trySpecial(); },
-  preview(map) { if (!game) view.attach(null, new Board(map)); },
+  preview(map, region) { if (!game) { island.setTheme(region || 'grass'); view.attach(null, new Board(map)); } },
   audioSettings() {
     const a = audio.settings;
     return { sfx: a.sfxVol, music: a.musicVol, sfxOn: a.sfx, musicOn: a.music };
@@ -117,7 +132,7 @@ const hud = createHud(thumbs, {
   },
   applySettings(s) { applySettings(s); },
   loadRanks() { return topScores(); },
-  sell() { if (selected) { game.sell(selected); setSelected(null); } },
+  sell() { if (selected && !selected.isHero) { game.sell(selected); setSelected(null); } },
   mode(m) { if (selected) { selected.mode = m; hud.setSelected(selected); audio.play('click'); } },
   deselect() { setSelected(null); },
   click() { audio.init(); audio.play('click'); },
@@ -129,6 +144,21 @@ function selectPiece(i) {
   pieceRot = 0;
   beginPlacing('piece:' + i, pieceHint);
   hud.setRotate(true);
+}
+
+function beginHeroPlacing() {
+  if (!game || !game.hero) return;
+  setSelected(null);
+  beginPlacing('hero', game.hero.placed ? (touchMode ? '영웅이 달려갈 칸을 탭하세요' : '영웅이 달려갈 빈 땅을 클릭하세요 · Esc로 취소') : heroHint);
+}
+
+function heroSkill() {
+  audio.init();
+  if (!game || !game.hero || game.possessed) return;
+  const H = game.hero;
+  if (!H.placed) { beginHeroPlacing(); return; }
+  if (H.skillCd > 0) { audio.play('error'); hud.toast(`${H.def.skill.name}은 ${Math.ceil(H.skillCd)}초 뒤에 쓸 수 있어요`, '', 1100); return; }
+  if (!game.castHeroSkill()) audio.play('error');
 }
 
 function syncAudioUi() {
@@ -179,9 +209,10 @@ function cancelPlacing() {
 
 function nextHint() {
   if (!game || game.state !== 'playing' || game.waveIndex >= 0 || game.draft) { hud.hint(''); return; }
-  if (game.pieces.length) hud.hint('아래의 땅 조각을 골라 섬에 붙여 보세요');
+  if (game.hero && !game.hero.placed) hud.hint('아래의 영웅 카드를 눌러 영웅을 섬에 내려놓으세요');
+  else if (game.pieces.length) hud.hint('아래의 땅 조각을 골라 섬에 붙여 보세요');
   else if (!game.towers.length) hud.hint(touchMode ? '아래에서 포탑을 골라 길 옆 빈 땅에 세워 보세요' : '아래에서 포탑을 고르고 길 옆 빈 땅에 세워 보세요 (단축키 1~4)');
-  else hud.hint('포탑으로 길을 막으면 적이 돌아가요 · 준비되면 웨이브 시작');
+  else hud.hint('포탑으로 길을 막으면 적이 돌아가요 · 준비되면 라운드 시작');
 }
 
 function rotatePiece() {
@@ -216,9 +247,11 @@ function resetCamera() {
 function startGame() {
   endPossessCamera(true);
   endCine(true);
-  game = new Game({ difficulty: runOpts.diff, map: runOpts.map, mode: runOpts.mode, unlocked: progress.unlockedSet() });
+  game = new Game({ mode: runOpts.mode, stage: runOpts.stage, map: runOpts.map, hero: progress.selectedHero(), unlocked: progress.unlockedSet() });
+  heroAsked = false;
+  island.setTheme(game.mode === 'stage' ? game.stageDef.region : regionOf(game.mapId));
   view.attach(game);
-  hud.attach(game, { tutorial: !progress.tutorialDone() && game.mode === 'campaign' });
+  hud.attach(game, { tutorial: !progress.tutorialDone() && game.mode === 'stage' });
   hitStop = 0;
   menuOffset(false);
   bossSeen.clear();
@@ -244,17 +277,23 @@ function menuOffset(on) {
 }
 addEventListener('resize', () => menuOffset(!game));
 
+function regionOf(map) {
+  for (let n = 1; n <= 12; n++) if (stageOf(n).map === map) return stageOf(n).region;
+  return 'grass';
+}
+
 function toMenu() {
   endPossessCamera(true);
   endCine(true);
   game = null;
+  hud.show('menu');
+  island.setTheme(hud.regionOfMap());
   view.attach(null, new Board(hud.menuSelection().map));
   ctx.setTimeOfDay(0.08);
   menuOffset(true);
   hud.attach(null);
   paused = false;
   cancelPlacing();
-  hud.show('menu');
   resetCamera();
   ctx.controls.autoRotate = true;
   ctx.controls.autoRotateSpeed = 0.35;
@@ -288,6 +327,11 @@ function pick(e) {
       const hits = ray.intersectObject(o.holder, true);
       if (hits.length && (!best || hits[0].distance < best.d)) best = { t, d: hits[0].distance };
     }
+    const ho = view.heroObject();
+    if (game.hero && game.hero.placed && ho) {
+      const hits = ray.intersectObject(ho.m.group, true);
+      if (hits.length && (!best || hits[0].distance < best.d)) return { tower: game.hero, c: game.hero.c, r: game.hero.r, x: game.hero.x, z: game.hero.z };
+    }
     if (best) return { tower: best.t, c: best.t.c, r: best.t.r, x: best.t.x, z: best.t.z };
   }
   if (!ray.ray.intersectPlane(ground, hit)) return null;
@@ -297,6 +341,10 @@ function pick(e) {
 
 function placementInfo(p) {
   if (!p || !inGrid(p.c, p.r)) return null;
+  if (placing === 'hero') {
+    const problem = game.heroSpotProblem(p.c, p.r);
+    return { c: p.c, r: p.r, hero: true, valid: !problem, problem };
+  }
   const problem = game.placeProblem(p.c, p.r);
   const poor = game.gold < game.towerCost(placing);
   return { c: p.c, r: p.r, type: placing, valid: !problem && !poor, problem, poor };
@@ -389,6 +437,20 @@ function onTap(e) {
     }
     return;
   }
+  if (placing === 'hero') {
+    const info = placementInfo(p);
+    if (!info) return;
+    if (touchMode && (!pendingTile || pendingTile.c !== info.c || pendingTile.r !== info.r)) {
+      pendingTile = info;
+      view.setPlacement(info);
+      if (!info.valid) { audio.play('error'); if (PROBLEM[info.problem]) hud.hint(PROBLEM[info.problem]); }
+      else hud.hint('한 번 더 탭하면 영웅이 그리로 가요');
+      return;
+    }
+    if (!info.valid) { audio.play('error'); if (PROBLEM[info.problem]) hud.toast(PROBLEM[info.problem], '', 1300); return; }
+    if (game.placeHero(info.c, info.r)) { cancelPlacing(); audio.play(game.hero.moving ? 'click' : 'land'); }
+    return;
+  }
   if (placing) {
     const info = placementInfo(p);
     if (!info) return;
@@ -418,7 +480,10 @@ function onTap(e) {
     return;
   }
   if (p && p.tower) { setSelected(p.tower); audio.play('click'); }
-  else if (selected) setSelected(null);
+  else if (selected && selected.isHero && p && inGrid(p.c, p.r) && !game.heroSpotProblem(p.c, p.r)) {
+    // With the hero selected, tapping open ground sends it there.
+    if (game.placeHero(p.c, p.r)) audio.play('click');
+  } else if (selected) setSelected(null);
 }
 
 // ---------- Tower possession ----------
@@ -645,8 +710,10 @@ addEventListener('keydown', (e) => {
   else if (k === 'q') document.querySelector('.card.skill').click();
   else if (k === 'f') document.getElementById('speedBtn').click();
   else if (k === 'n') document.getElementById('nextBtn').click();
-  else if (k === 'u' && selected) document.getElementById('pUp').click();
-  else if (k === 'x' && selected) document.getElementById('pSell').click();
+  else if (k === 'u' && selected && !selected.isHero) { const path = game.bestPath(selected); if (path && game.upgrade(selected, path)) hud.setSelected(selected); else audio.play('error'); }
+  else if (k === 'x' && selected && !selected.isHero) document.getElementById('pSell').click();
+  else if (k === 'h') heroSkill();
+  else if (k === 'm' && game.hero) { if (game.hero.placed) beginHeroPlacing(); else heroSkill(); }
 });
 
 // ---------- Main loop ----------
@@ -688,7 +755,9 @@ function frame(now) {
     hud.handleEvents(game.events);
     view.update(vdt, gameTime);
     game.events.length = 0;
-    if (selected && !game.towers.includes(selected)) setSelected(null);
+    if (selected && !selected.isHero && !game.towers.includes(selected)) setSelected(null);
+    // Once the opening reward is picked, go straight to dropping the hero in.
+    if (!heroAsked && game.hero && !game.hero.placed && !game.draft && !placing && game.state === 'playing' && !paused) { heroAsked = true; beginHeroPlacing(); }
     if (placing && placing.startsWith('piece:') && !game.pieces[+placing.slice(6)]) cancelPlacing();
     if (game.state !== 'playing' && endShownFor !== game) {
       endShownFor = game;
@@ -696,9 +765,9 @@ function frame(now) {
       setSelected(null);
       audio.play(game.state === 'won' ? 'win' : 'lose');
       const g = game;
-      const earned = progress.commit(g);
+      const result = progress.commit(g, stageReward);
       submitScore(g);
-      setTimeout(() => { if (game === g) { hud.showEnd(g, earned); if (earned.length) audio.play('achieve'); } }, 1600);
+      setTimeout(() => { if (game === g) { hud.showEnd(g, result); if (result.earned.length) audio.play('achieve'); } }, 1600);
     }
     hud.update();
     ctx.setTimeOfDay(dayPhase(game));
@@ -721,6 +790,7 @@ function dayPhase(g) {
 // ---------- Boss cut-in ----------
 // The camera swings over to the boss as it comes out of the portal, then back.
 let hitStop = 0;
+let heroAsked = false;
 const bossSeen = new Set();
 const cine = { on: false, t: 0, enemy: null, k: 0, pos: new THREE.Vector3(), target: new THREE.Vector3() };
 const CINE_IN = 0.6, CINE_HOLD = 1.5, CINE_OUT = 0.7;
@@ -773,7 +843,7 @@ requestAnimationFrame((t) => {
 // Expose a tiny hook for automated checks.
 window.__skyisle = {
   get game() { return game; },
-  start: (o = 'normal') => { runOpts = typeof o === 'string' ? { mode: 'campaign', map: 'meadow', diff: o } : { mode: 'campaign', map: 'meadow', diff: 'normal', ...o }; startGame(); },
+  start: (o = {}) => { runOpts = { mode: 'stage', stage: 1, map: 'meadow', ...o }; startGame(); },
   hud, progress, cine,
   tileToWorld, ctx, possessState: P,
   screenOf(c, r, y = 0) {

@@ -1,16 +1,17 @@
-// Headless balance check: a greedy bot plays every difficulty.
-// It drafts cards, places land pieces, and builds towers that lengthen the route.
-// Usage: node tools/balance.mjs [runs]   (HP=a,b to try another HP curve)
+// Headless balance check: a greedy bot plays each stage.
+// It drafts cards, places land pieces, builds towers that lengthen the route, buys upgrades
+// along one main path per tower, places its hero where the route passes most and uses the hero skill.
+// Usage: node tools/balance.mjs [runs] [first stage] [last stage]
+//   HERO=id:level:stars to fix the hero (default: one that grows with the stage), SKILL=1,0.6
 import { Game } from '../src/game/sim.js';
-import { TOWER_ORDER, setHpCurve, tierStats } from '../src/game/data.js';
+import { TOWER_ORDER, TOWERS } from '../src/game/data.js';
+import { towerStats } from '../src/game/upgrades.js';
 import { GRID_W, GRID_H, tileToWorld } from '../src/game/map.js';
-
-if (process.env.HP) setHpCurve(...process.env.HP.split(',').map(Number));
+import { STAGES } from '../src/game/stages.js';
 
 const PRIORITY = ['training', 'chainPlus', 'overcharge', 'twin', 'shards', 'deepCold', 'bigShell', 'crit', 'precision', 'burn', 'execute', 'interest', 'bounty', 'discount', 'shield', 'meteorMaster', 'possess'];
 
-function coverage(g, c, r, range) {
-  const { x, z } = tileToWorld(c, r);
+function coverage(g, x, z, range) {
   let n = 0;
   for (const p of g.board.route) {
     const w = tileToWorld(p.c, p.r);
@@ -19,15 +20,17 @@ function coverage(g, c, r, range) {
   return n;
 }
 
-function power(type, lv, br = 'a') {
-  const s = tierStats(type, lv, br);
-  let p = s.dmg * s.rate;
-  if (s.cluster) p *= 1.8;
-  if (s.ramp) p *= 1.6;
+function power(type, pa, pb) {
+  const s = towerStats(type, pa, pb);
+  let p = s.dmg * s.rate * (s.multi || 1);
+  if (s.cluster) p *= 1 + s.cluster * 0.3;
+  if (s.ramp) p *= 1 + s.ramp * 0.15;
   if (s.pierce) p *= 1.2;
+  if (s.stun) p *= 1.3;
   if (s.splash) p *= 2.0;
-  if (s.chains) p *= 1 + s.chains * 0.55;
+  if (s.chains) p *= 1 + s.chains * 0.5;
   if (s.slow) p *= 3.2;
+  if (s.chill || s.brittle) p *= 1.6;
   return p;
 }
 
@@ -40,7 +43,7 @@ function draft(g) {
   }
   if (pick < 0) {
     let rank = 99;
-    opts.forEach((o, i) => { if (o.kind === 'card' && PRIORITY.indexOf(o.id) < rank) { rank = PRIORITY.indexOf(o.id); pick = i; } });
+    opts.forEach((o, i) => { if (o.kind === 'card' && PRIORITY.indexOf(o.id) >= 0 && PRIORITY.indexOf(o.id) < rank) { rank = PRIORITY.indexOf(o.id); pick = i; } });
   }
   if (pick < 0) pick = 0;
   g.choose(pick);
@@ -53,7 +56,6 @@ function placePieces(g) {
     for (let r = 0; r < GRID_H; r++) for (let c = 0; c < GRID_W; c++) for (let rot = 0; rot < 4; rot++) {
       if (!g.board.canPlacePiece(p, c, r, rot)) continue;
       const cells = g.board.pieceCells(p, c, r, rot);
-      // Prefer spots near the middle of the board, hugging existing land.
       let score = 0;
       for (const q of cells) {
         score -= Math.abs(q.r - 6) * 0.4;
@@ -66,39 +68,69 @@ function placePieces(g) {
   }
 }
 
-function play(diff, skill) {
-  const map = process.env.MAP || ['meadow', 'fork', 'crescent'][Math.floor(Math.random() * 3)];
-  const g = new Game({ difficulty: diff, map, mode: process.env.MODE || 'campaign', seed: (Math.random() * 1e9) | 0 });
+function placeHero(g) {
+  const H = g.hero;
+  let best = null;
+  for (let r = 0; r < GRID_H; r++) for (let c = 0; c < GRID_W; c++) {
+    if (g.heroSpotProblem(c, r)) continue;
+    const w = tileToWorld(c, r);
+    const v = coverage(g, w.x, w.z, H.def.range) + Math.random() * 0.1;
+    if (!best || v > best.v) best = { v, c, r };
+  }
+  if (best && (!H.placed || Math.abs(best.v - coverage(g, H.x, H.z, H.def.range)) > 2)) g.placeHero(best.c, best.r);
+}
+
+// A hero that grows as a player would: rarer and higher level on later stages.
+function heroFor(stage) {
+  if (process.env.HERO === 'none') return null;
+  if (process.env.HERO) { const [id, level, stars] = process.env.HERO.split(':'); return { id, level: +level, stars: +stars }; }
+  const ids = stage <= 3 ? ['leo', 'mia'] : stage <= 7 ? ['doyun', 'harin', 'mia'] : ['bora', 'kai', 'harin'];
+  return { id: ids[Math.floor(Math.random() * ids.length)], level: Math.min(30, 1 + Math.round((stage - 1) * 2.2)), stars: 1 + Math.floor((stage - 1) / 4) };
+}
+
+export function play(stage, skill) {
+  const hero = heroFor(stage);
+  const g = new Game({ mode: 'stage', stage, hero, seed: (Math.random() * 1e9) | 0 });
   let timer = 0;
   const counts = {};
-  while (g.state === 'playing' && g.time < 3000) {
+  let heroTimer = 0;
+  while (g.state === 'playing' && g.time < 4000) {
     if (g.draft) draft(g);
     placePieces(g);
     timer -= 0.25;
+    if (g.hero && (heroTimer -= 0.25) <= 0) { heroTimer = 6; placeHero(g); }
     if (timer <= 0) {
       timer = 1;
       let best = null;
       const base = g.board.routeLen;
       const types = TOWER_ORDER.filter((t) => g.towerCost(t) <= g.gold);
+      // Flyers coming: value towers that can hit the air.
+      const fly = g.wavePreview().some((p) => p.type === 'bat');
+      const airCount = g.towers.filter((t) => t.def.air).length;
+      const airNeed = fly && airCount < 2 + g.waveIndex / 3 ? 2.2 : 1;
       if (types.length) {
         for (let r = 0; r < GRID_H; r++) for (let c = 0; c < GRID_W; c++) {
           if (!g.canPlace(c, r)) continue;
           const longer = Math.max(0, g.board.routeLengthIfBlocked(c, r) + 1 - base);
+          const w = tileToWorld(c, r);
           for (const type of types) {
             const cost = g.towerCost(type);
             const diversity = 1 / (1 + (counts[type] || 0) * 0.35);
-            const v = coverage(g, c, r, tierStats(type, 0).range) * power(type, 0) * diversity * (1 + 0.12 * longer) / cost;
+            const v = coverage(g, w.x, w.z, towerStats(type).range) * power(type, 0, 0) * diversity * (1 + 0.12 * longer) / cost * (TOWERS[type].air ? airNeed : 1);
             if (!best || v > best.v) best = { v, act: () => { g.build(type, c, r); counts[type] = (counts[type] || 0) + 1; } };
           }
         }
       }
       for (const t of g.towers) {
-        const br = (t.id % 2) ? 'a' : 'b'; // try both branches across towers
-        const cost = g.upgradeCost(t, br);
-        if (cost == null || cost > g.gold) continue;
-        const s1 = tierStats(t.type, t.level + 1, br);
-        const v = coverage(g, t.c, t.r, s1.range) * (power(t.type, t.level + 1, br) - power(t.type, t.level, t.branch)) / cost * 1.1;
-        if (!best || v > best.v) best = { v, act: () => g.upgrade(t, br) };
+        const main = (t.id % 2) ? 'a' : 'b';
+        for (const path of [main, main === 'a' ? 'b' : 'a']) {
+          const cost = g.upgradeCost(t, path);
+          if (cost == null || cost > g.gold) continue;
+          const pa = t.pa + (path === 'a' ? 1 : 0), pb = t.pb + (path === 'b' ? 1 : 0);
+          const s1 = towerStats(t.type, pa, pb);
+          const v = coverage(g, t.x, t.z, s1.range) * (power(t.type, pa, pb) - power(t.type, t.pa, t.pb)) / cost * (path === main ? 1.15 : 0.9);
+          if (!best || v > best.v) best = { v, act: () => g.upgrade(t, path) };
+        }
       }
       if (best && Math.random() < skill) best.act();
       if (g.waveIndex < 0 && g.towers.length >= 1 && g.time > 4) g.startNextWave();
@@ -106,23 +138,31 @@ function play(diff, skill) {
         const e = g.enemies[Math.floor(g.enemies.length / 2)];
         g.castMeteor(e.pos.x, e.pos.z);
       }
+      if (g.heroSkillReady() && (g.enemies.length > 6 || g.enemies.some((e) => e.def.boss))) g.castHeroSkill();
     }
-    if (g.waveIndex < 0 && !g.draft) g.time += 0.25; // pre-game clock for the bot's start delay
+    if (g.waveIndex < 0 && !g.draft) g.time += 0.25;
     g.update(0.25);
     g.events.length = 0;
   }
-  return { state: g.state, map: g.mapId, wave: g.waveIndex + 1, lives: g.lives, towers: g.towers.length, route: g.board.routeLen, cards: Object.keys(g.mods).length, time: Math.round(g.time) };
+  const spent = g.towers.reduce((a, t) => a + t.spent, 0);
+  const t4 = g.towers.filter((t) => t.ultimate).length;
+  return { state: g.state, wave: g.waveIndex + 1, of: g.totalWaves, lives: g.lives, towers: g.towers.length, t4, spent, hero: hero?.id, heroDealt: Math.round(g.hero?.dealt || 0), towerDealt: Math.round(g.towers.reduce((a, t) => a + t.dealt, 0)) };
 }
 
-const runs = Number(process.argv[2] || 6);
-for (const diff of ['easy', 'normal', 'hard']) {
-  for (const skill of [1, 0.5]) {
-    const res = [];
-    for (let i = 0; i < runs; i++) res.push(play(diff, skill));
-    const wins = res.filter((r) => r.state === 'won').length;
-    const avgWave = (res.reduce((a, r) => a + r.wave, 0) / runs).toFixed(1);
-    const won = res.filter((r) => r.state === 'won');
-    const avgLives = (won.reduce((a, r) => a + r.lives, 0) / Math.max(1, wins)).toFixed(1);
-    console.log(`${diff.padEnd(6)} skill=${skill}  wins ${wins}/${runs}  avgWave ${avgWave}  livesLeft(won) ${avgLives}  e.g. ${JSON.stringify(res[0])}`);
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const runs = Number(process.argv[2] || 4);
+  const from = Number(process.argv[3] || 1), to = Number(process.argv[4] || STAGES.length);
+  const skills = (process.env.SKILL || '1,0.6').split(',').map(Number);
+  for (let n = from; n <= to; n++) {
+    for (const skill of skills) {
+      const res = [];
+      for (let i = 0; i < runs; i++) res.push(play(n, skill));
+      const wins = res.filter((r) => r.state === 'won').length;
+      const avgWave = (res.reduce((a, r) => a + r.wave, 0) / runs).toFixed(1);
+      const won = res.filter((r) => r.state === 'won');
+      const avgLives = (won.reduce((a, r) => a + r.lives, 0) / Math.max(1, wins)).toFixed(1);
+      const heroShare = (res.reduce((a, r) => a + r.heroDealt / Math.max(1, r.heroDealt + r.towerDealt), 0) / runs * 100).toFixed(0);
+      console.log(`stage ${String(n).padStart(2)} (${res[0].of} rounds) skill=${skill}  wins ${wins}/${runs}  avgWave ${avgWave}  lives(won) ${avgLives}  hero ${heroShare}%  t4 ${(res.reduce((a, r) => a + r.t4, 0) / runs).toFixed(1)}  spent ${Math.round(res.reduce((a, r) => a + r.spent, 0) / runs)}`);
+    }
   }
 }

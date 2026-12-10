@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>하늘섬 수호자</title>
-<meta name="claude:search" content="하늘섬 수호자는 브라우저에서 바로 하는 3D 타워 디펜스 게임입니다. 세 개의 떠 있는 섬에 포탑을 세우고 두 갈래 3단계 업그레이드를 고르며, 땅 조각으로 적의 길을 비틀고, 포탑에 올라타 직접 쏘고 특수기를 씁니다. 모험, 무한, 오늘의 도전 모드와 업적, 순위표가 있고 웨이브가 지날수록 낮에서 밤으로 바뀝니다. 흰 스티커 같은 버튼과 하늘색, 해바라기색이 도는 밝은 로우폴리 판타지 tower defense 게임입니다.">
+<meta name="claude:search" content="하늘섬 수호자는 브라우저에서 바로 하는 3D 타워 디펜스 게임입니다. 열두 개의 떠 있는 섬을 스테이지마다 하나씩 되찾으며, 포탑마다 두 갈래 4단계 업그레이드를 고르고, 일반·희귀·영웅·전설 등급의 영웅을 소환해 키워 함께 싸웁니다. 땅 조각으로 적의 길을 비틀고, 포탑에 올라타 직접 쏘며, 거대한 보스와 정예 적을 막습니다. 모험, 무한, 오늘의 도전 모드와 업적, 순위표가 있습니다. 흰 스티커 같은 버튼과 하늘색, 해바라기색이 도는 밝은 로우폴리 판타지 tower defense 게임입니다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
@@ -26,10 +26,10 @@
         <div class="pill gold" title="골드"><span class="ic" data-icon="coin"></span><b id="gold">0</b></div>
       </div>
       <div class="wavebox">
-        <div class="wave-label">웨이브 <b id="waveNo">0</b><span>/<i id="waveMax">15</i></span></div>
+        <div class="wave-label"><small id="stageTag" class="stage-tag"></small>라운드 <b id="waveNo">0</b><span>/<i id="waveMax">15</i></span></div>
         <div id="eventTag" class="event-tag" hidden></div>
-        <div class="preview" id="preview" aria-label="다음 웨이브 적 구성"></div>
-        <button id="nextBtn" class="btn primary"><span id="nextText">웨이브 시작</span></button>
+        <div class="preview" id="preview" aria-label="다음 라운드 적 구성"></div>
+        <button id="nextBtn" class="btn primary"><span id="nextText">라운드 시작</span></button>
       </div>
       <div class="ctrl">
         <button id="speedBtn" class="btn icon" title="배속 (F)"><b id="speedText">1×</b></button>
@@ -51,15 +51,18 @@
         <div><div id="pName" class="p-name"></div><div id="pLevel" class="p-level"></div></div>
         <button id="pClose" class="btn icon small" title="닫기 (Esc)" aria-label="닫기"><span class="ic" data-icon="close"></span></button>
       </div>
+      <div id="pPaths" class="p-paths"></div>
       <div id="pStats" class="p-stats"></div>
       <div id="pSyn" class="p-syn"></div>
       <button id="pMore" class="p-more" aria-expanded="false">자세히 보기</button>
       <div id="pModeWrap" class="p-mode-wrap"><div class="p-sub">공격 대상</div><div id="pMode" class="seg"></div></div>
       <div id="pRecord" class="p-record"></div>
       <button id="pPossess" class="btn possess"></button>
-      <div id="pBranch" class="p-branch" hidden></div>
+      <div id="pHero" class="p-hero" hidden>
+        <button id="pSkill" class="btn primary"></button>
+        <button id="pMove" class="btn">이동하기 <kbd>M</kbd></button>
+      </div>
       <div class="p-actions">
-        <button id="pUp" class="btn primary"></button>
         <button id="pSell" class="btn"></button>
       </div>
     </aside>
@@ -98,22 +101,33 @@
   </div>
 
   <div id="menu" class="screen menu">
+    <div class="wallet" aria-label="가진 재화">
+      <div class="pill coins" title="코인: 영웅 레벨업에 써요"><span class="ic" data-icon="coin"></span><b id="wCoins">0</b></div>
+      <div class="pill gems" title="보석: 영웅 소환에 써요"><span class="ic" data-icon="gem"></span><b id="wGems">0</b></div>
+    </div>
     <div class="menu-side">
       <header class="brand">
-        <div class="logo">하늘섬<br>수호자</div>
-        <div class="brand-sub">구름 위 섬을 지키는 3D 타워 디펜스</div>
+        <div class="logo">하늘섬 <br>수호자</div>
+        <div class="brand-sub">구름 위 섬을 되찾는 3D 타워 디펜스</div>
       </header>
       <div class="tabs" id="modeTabs" role="tablist" aria-label="게임 모드"></div>
       <p class="mode-desc" id="modeDesc"></p>
-      <div class="field-label" id="mapLabel">섬 고르기</div>
+      <div id="stagePick" class="stage-pick">
+        <div class="regions" id="regionTabs" role="tablist" aria-label="지역"></div>
+        <div class="stage-row" id="stageRow"></div>
+        <div class="stage-info" id="stageInfo"></div>
+      </div>
       <div class="maps" id="mapList"></div>
-      <div class="field-label" id="diffLabel">난이도</div>
-      <div class="diff" id="diff"></div>
-      <button id="startBtn" class="btn primary big start">출격하기</button>
+      <div class="go-row">
+        <button id="heroSlot" class="hero-slot" aria-label="출전 영웅 바꾸기"></button>
+        <button id="startBtn" class="btn primary big start">출격하기</button>
+      </div>
       <div class="menu-foot">
-        <button id="achBtn" class="btn ghost"><span class="ic" data-icon="trophy"></span>업적 <b id="achCount"></b></button>
-        <button id="rankBtn" class="btn ghost"><span class="ic" data-icon="crown"></span>순위표</button>
-        <button id="helpBtn" class="btn ghost"><span class="ic" data-icon="help"></span>조작법</button>
+        <button id="heroBtn" class="btn ghost feat"><span class="ic" data-icon="sword"></span>영웅</button>
+        <button id="summonBtn" class="btn ghost feat summon"><span class="ic" data-icon="gem"></span>소환<i id="summonDot" class="dot" hidden></i></button>
+        <button id="achBtn" class="btn ghost"><span class="ic" data-icon="trophy"></span><b id="achCount"></b></button>
+        <button id="rankBtn" class="btn ghost icon" aria-label="순위표"><span class="ic" data-icon="crown"></span></button>
+        <button id="helpBtn" class="btn ghost icon" aria-label="조작법"><span class="ic" data-icon="help"></span></button>
         <button id="setBtn" class="btn ghost icon" aria-label="설정"><span class="ic" data-icon="gear"></span></button>
       </div>
     </div>
@@ -145,16 +159,18 @@
       <div class="end-body">
         <section>
           <div id="endStats" class="end-stats"></div>
+          <div id="endReward" class="end-reward" hidden></div>
           <div id="endAch" class="end-ach" hidden></div>
           <div class="sub-title">이번 판의 축복</div>
           <div id="endCards" class="end-cards"></div>
         </section>
         <section>
-          <div class="sub-title">포탑별 피해</div>
+          <div class="sub-title">누가 가장 활약했나</div>
           <div id="endChart" class="end-chart"></div>
         </section>
       </div>
       <div class="end-actions">
+        <button id="nextStageBtn" class="btn primary big" hidden>다음 스테이지</button>
         <button id="againBtn" class="btn primary big">다시 하기</button>
         <button id="endMenuBtn" class="btn big">메인 메뉴</button>
       </div>
@@ -162,7 +178,7 @@
   </div>
 
   <div id="sheet" class="screen dim sheet-wrap" hidden>
-    <div class="box sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="box sheet" id="sheetBox" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
       <div class="sheet-head">
         <div id="sheetTitle" class="card-title"></div>
         <button id="sheetClose" class="btn icon small" aria-label="닫기"><span class="ic" data-icon="close"></span></button>
@@ -185,12 +201,14 @@
 
   <template id="tplHelp">
     <div class="help">
+      <div><b>스테이지</b><p>섬 열두 개를 차례로 되찾아요. 뒤로 갈수록 라운드가 늘고(최대 15) 적이 세지며, 거대한 보스와 왕관을 쓴 정예 적이 나와요.</p></div>
       <div><b>포탑 세우기</b><p>아래 막대에서 포탑을 고르고 빈 땅을 눌러요. 휴대폰은 한 번 눌러 미리 보고, 한 번 더 누르면 세워져요.</p></div>
-      <div><b>길 만들기</b><p>적은 가장 짧은 길로 와요. 포탑으로 길을 막으면 돌아가고, 웨이브 보상으로 받은 땅 조각을 섬에 붙여 길을 늘일 수 있어요 (R로 회전).</p></div>
-      <div><b>3단계 갈래</b><p>2단계 포탑을 올릴 때 두 갈래 중 하나를 골라요. 석궁은 저격과 연발, 대포는 공성과 집속, 서리는 빙결과 눈보라, 비전은 폭풍과 집중.</p></div>
+      <div><b>두 갈래 업그레이드</b><p>포탑마다 두 갈래가 4단계씩 있어요. 한 갈래를 3단계 이상 올리면 다른 갈래는 2단계까지만 올릴 수 있어요. 4단계는 왕관이 씌워지는 궁극기예요.</p></div>
+      <div><b>영웅</b><p>판을 시작하면 영웅을 섬에 내려놓아요. 영웅은 스스로 싸우고, H로 스킬을 써요. 영웅을 눌러 이동시킬 수 있어요. 메뉴의 소환에서 새 영웅을, 영웅 화면에서 레벨과 별을 올려요.</p></div>
+      <div><b>길 만들기</b><p>적은 가장 짧은 길로 와요. 포탑으로 길을 막으면 돌아가고, 라운드 보상으로 받은 땅 조각을 섬에 붙여 길을 늘일 수 있어요 (R로 회전).</p></div>
       <div><b>탑승</b><p>포탑을 고르고 탑승하기(T)를 누르면 직접 조준해 쏴요. 우클릭이나 E로 한 번 쓰는 특수기를 써요.</p></div>
-      <div><b>조심할 적</b><p>주술사는 보호막을, 치유사는 회복을 걸고, 방해꾼은 포탑을 잠깐 멈춰요. 슬라임은 쓰러지면 둘로 나뉘어요.</p></div>
-      <div><b>단축키</b><p>1~4 포탑 · 5~7 땅 조각 · Q 유성 · T 탑승 · E 특수기 · U 업그레이드 · X 판매 · F 배속 · Space 일시정지</p></div>
+      <div><b>조심할 적</b><p>주술사는 보호막을, 치유사는 회복을 걸고, 방해꾼과 바위 거인은 포탑을 잠깐 멈춰요. 슬라임은 쓰러지면 둘로 나뉘어요.</p></div>
+      <div><b>단축키</b><p>1~4 포탑 · 5~7 땅 조각 · Q 유성 · H 영웅 스킬 · M 영웅 이동 · T 탑승 · E 특수기 · U 업그레이드 · X 판매 · F 배속 · Space 일시정지</p></div>
     </div>
     <p class="credit">3D 모델: Kenney Tower Defense Kit, Mini Characters (CC0, kenney.nl)</p>
   </template>

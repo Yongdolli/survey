@@ -2,9 +2,12 @@
 // (see tools/balance.mjs). The renderer reads state and consumes `events`.
 import {
   DIFFICULTIES, TOWERS, ENEMIES, WAVES, SELL_RATE, BETWEEN_WAVES, METEOR, TILE,
-  CARDS, POSSESS, makePiece, hpScale, tierStats, tierCost, MAX_LEVEL, makeWave, EVENTS, ABILITY,
+  CARDS, POSSESS, makePiece, hpScale, makeWave, EVENTS, ABILITY,
 } from './data.js';
 import { Board, tileToWorld, worldToTile, rng, inGrid, GRID_W, MAPS, MAP_ORDER } from './map.js';
+import { stageOf, stageWaves, ELITE, TRAITS, TRAIT_IDS } from './stages.js';
+import { towerStats, nextTier, towerLook, MAX_TIER } from './upgrades.js';
+import { heroStats } from './heroes.js';
 
 // Today's date as a number like 20261210 (local time), for the daily challenge.
 export function todayKey(d = new Date()) {
@@ -17,29 +20,36 @@ const tmp = { x: 0, z: 0, dx: 1, dz: 0 };
 const NEIGH8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
 export class Game {
-  // opts: { difficulty, map, mode: 'campaign' | 'endless' | 'daily', seed, unlocked: Set of achievement ids }
-  constructor(opts = {}, legacySeed) {
-    if (typeof opts === 'string') opts = { difficulty: opts, seed: legacySeed };
-    this.mode = opts.mode || 'campaign';
+  // opts: { mode: 'stage' | 'endless' | 'daily', stage, map, seed, unlocked: Set of achievement ids,
+  //         hero: { id, level, stars } }
+  constructor(opts = {}) {
+    this.mode = opts.mode || 'stage';
     let seed = opts.seed ?? ((Math.random() * 1e9) | 0);
     let mapId = opts.map || 'meadow';
-    this.difficulty = opts.difficulty || 'normal';
+    this.difficulty = 'normal';
+    this.diff = { ...DIFFICULTIES.normal, hpMul: 1, elite: 0, rewardMul: 1 };
+    if (this.mode === 'stage') {
+      const st = stageOf(opts.stage || 1);
+      this.stage = st.n;
+      this.stageDef = st;
+      mapId = st.map;
+      this.stageWaves = stageWaves(st.n);
+      Object.assign(this.diff, { gold: st.gold, lives: st.lives, hpMul: st.hp, elite: st.elite, rewardMul: 1 + 0.09 * (st.n - 1) });
+    }
     if (this.mode === 'daily') {
       this.day = opts.day || todayKey();
       seed = this.day * 7919;
       const r = rng(seed + 3);
       mapId = MAP_ORDER[Math.floor(r() * MAP_ORDER.length)];
-      this.difficulty = 'normal';
     }
     this.seed = seed;
     this.unlocked = opts.unlocked || new Set();
-    this.diff = DIFFICULTIES[this.difficulty];
     this.rand = rng(seed);
     this.board = new Board(mapId);
     this.mapId = this.board.mapId;
     this.waveCache = [];
     this.event = null;
-    this.tally = { wallKills: 0, possessKills: 0, meteorBest: 0, golden: 0, branches: new Set(), specials: 0, maxTowers: 0 };
+    this.tally = { wallKills: 0, possessKills: 0, meteorBest: 0, golden: 0, branches: new Set(), specials: 0, maxTowers: 0, ultimates: new Set(), elites: 0, heroSkills: 0, titans: 0 };
     this.gold = this.diff.gold;
     this.lives = this.diff.lives;
     this.maxLives = this.diff.lives;
@@ -66,6 +76,10 @@ export class Game {
     this.possessed = null;
     this.possessCd = 0;
     this.shardQueue = [];
+    this.zones = [];
+    this.bombs = [];
+    this.hero = null;
+    if (opts.hero && opts.hero.id) this.makeHero(opts.hero);
     if (this.mode === 'daily') {
       // Everyone starts the day with the same blessing.
       const pool = Object.keys(CARDS).filter((id) => !CARDS[id].tower && !CARDS[id].locked && CARDS[id].max >= 1);
@@ -79,12 +93,13 @@ export class Game {
 
   get mapName() { return MAPS[this.mapId].name; }
   wave(i) {
+    if (this.stageWaves) return this.stageWaves[i];
     if (!this.waveCache[i]) this.waveCache[i] = makeWave(i, rng(this.seed + 101 + i * 31));
     return this.waveCache[i];
   }
 
   emit(t, data = {}) { this.events.push({ t, ...data }); }
-  get totalWaves() { return this.mode === 'endless' ? Infinity : WAVES.length; }
+  get totalWaves() { return this.mode === 'endless' ? Infinity : this.stageWaves ? this.stageWaves.length : WAVES.length; }
   has(id) { return this.mods[id] || 0; }
   key(c, r) { return r * GRID_W + c; }
 
@@ -146,7 +161,7 @@ export class Game {
 
   // ---------- Towers ----------
   costMul() { return this.has('discount') ? 0.85 : 1; }
-  towerCost(type, level = 0, branch = 'a') { return Math.round(tierCost(type, level, branch) * this.costMul()); }
+  towerCost(type) { return Math.round(TOWERS[type].levels[0].cost * this.costMul()); }
 
   enemyCells() {
     const cells = [];
@@ -166,6 +181,7 @@ export class Game {
     if (b.isSpecial(c, r)) return 'special';
     if (b.feature(c, r) === 'forest') return 'forest';
     if (this.towerAt.has(this.key(c, r))) return 'taken';
+    if (this.hero && ((this.hero.c === c && this.hero.r === r) || (this.hero.goal && this.hero.goal.c === c && this.hero.goal.r === r))) return 'hero';
     const cells = this.enemyCells();
     if (cells.includes(this.key(c, r))) return 'enemy';
     if (!b.staysConnected(c, r, cells)) return 'route';
@@ -184,7 +200,7 @@ export class Game {
       id: nextId++, type, def: TOWERS[type], c, r, x, z,
       level: 0, spent: cost, cooldown: 0.2, mode: 'first',
       dealt: 0, kills: 0, aim: null, fireFlash: 0, syn: new Set(), manualCd: 0,
-      branch: null, jam: 0, focusId: 0, focus: 0,
+      branch: null, ultimate: false, pa: 0, pb: 0, jam: 0, focusId: 0, focus: 0,
     };
     this.towers.push(t);
     this.towerAt.set(this.key(c, r), t);
@@ -195,22 +211,35 @@ export class Game {
     return t;
   }
 
-  // The next level up is a choice of two branches when it is the top level.
-  needsBranch(t) { return t.level + 1 === MAX_LEVEL; }
-  upgradeCost(t, branch = 'a') {
-    if (t.level >= MAX_LEVEL) return null;
-    return Math.round(tierCost(t.type, t.level + 1, branch) * this.costMul());
+  // Two upgrade paths of four tiers; only one path may pass tier 2.
+  nextUpgrade(t, path) { return nextTier(t.type, path, t.pa, t.pb); }
+  upgradeCost(t, path = 'a') {
+    const n = this.nextUpgrade(t, path);
+    return n.tier ? Math.round(n.tier.cost * this.costMul()) : null;
+  }
+  // The cheaper of the two paths, for the quick-upgrade key.
+  bestPath(t) {
+    const a = this.upgradeCost(t, 'a'), b = this.upgradeCost(t, 'b');
+    if (a == null) return b == null ? null : 'b';
+    if (b == null) return 'a';
+    if (t.pa !== t.pb) return t.pa > t.pb ? 'a' : 'b';
+    return a <= b ? 'a' : 'b';
   }
 
-  upgrade(t, branch = 'a') {
-    const cost = this.upgradeCost(t, branch);
+  upgrade(t, path = 'a') {
+    const cost = this.upgradeCost(t, path);
     if (cost == null || this.gold < cost || this.state !== 'playing') return false;
     this.gold -= cost;
     t.spent += cost;
-    t.level++;
-    if (t.level === MAX_LEVEL) { t.branch = branch; this.tally.branches.add(t.type + branch); }
+    if (path === 'a') t.pa++; else t.pb++;
+    const tier = path === 'a' ? t.pa : t.pb;
+    const look = towerLook(t.pa, t.pb);
+    const reshaped = look.level !== t.level || look.branch !== t.branch || look.ultimate !== t.ultimate;
+    Object.assign(t, look);
+    if (tier >= 3) this.tally.branches.add(t.type + path);
+    if (tier >= MAX_TIER) this.tally.ultimates.add(t.type + path);
     this.refreshSynergies();
-    this.emit('upgrade', { tower: t });
+    this.emit('upgrade', { tower: t, path, tier, reshaped });
     return true;
   }
 
@@ -263,9 +292,12 @@ export class Game {
 
   // Effective stats after level, cards, synergies and terrain.
   stats(t) {
-    const s = tierStats(t.type, t.level, t.branch);
+    if (t.isHero) return t.def;
+    const s = towerStats(t.type, t.pa, t.pb);
     const o = { ...s };
     let dmg = s.dmg * (1 + 0.12 * this.has('training'));
+    const H = this.hero;
+    if (H && H.def.aura && !H.moving && Math.hypot(H.x - t.x, H.z - t.z) <= 5.6) dmg *= 1.15;
     if (t.type === 'arcane' && this.event?.id === 'storm') dmg *= 1.3;
     if (t.syn.has('vein')) dmg *= 1.3;
     if (t.type === 'frost' && this.has('deepCold')) { dmg *= 1.5; o.slow = Math.min(0.8, s.slow + 0.15); }
@@ -310,7 +342,7 @@ export class Game {
     this.event = null;
     const er = rng(this.seed + 977 + w * 13)();
     const chance = this.mode === 'daily' ? 0.45 : 0.3;
-    if (w >= 2 && !boss && er < chance) {
+    if (w >= 2 && !boss && w < this.totalWaves - 1 && er < chance) {
       const ids = Object.keys(EVENTS);
       const id = ids[Math.floor((er / chance) * ids.length) % ids.length];
       this.event = { id, wave: w };
@@ -324,22 +356,35 @@ export class Game {
     return true;
   }
 
-  spawnEnemy(type, wave, from = null) {
+  spawnEnemy(type, wave, from = null, forceElite = false, hpMul = 1) {
     const def = ENEMIES[type];
     // Endless waves past the campaign get tougher faster.
-    const extra = wave >= WAVES.length ? Math.pow(1.07, wave - WAVES.length + 1) : 1;
-    const hp = Math.round(def.hp * hpScale(wave) * this.diff.hp * extra);
+    const extra = this.mode !== 'stage' && wave >= WAVES.length ? Math.pow(1.07, wave - WAVES.length + 1) : 1;
+    const hp = Math.round(def.hp * hpScale(wave) * this.diff.hp * this.diff.hpMul * extra * hpMul);
     const e = {
       id: nextId++, type, def, wave,
       hp, maxHp: hp, armor: def.armor, flying: !!def.flying,
       speed: def.speed * (0.94 + this.rand() * 0.12),
       slowMul: 0, slowT: 0, burn: null,
-      reward: Math.round(def.reward * this.diff.reward * (1 + wave * 0.03) * (this.has('bounty') ? 1.25 : 1)),
+      reward: Math.round(def.reward * this.diff.reward * this.diff.rewardMul * (1 + wave * 0.03) * (this.has('bounty') ? 1.25 : 1) * (1 + (this.hero?.def.bounty || 0))),
       lives: def.lives, alive: true, pos: { x: 0, y: 0, z: 0 }, dir: { x: 1, z: 0 },
-      summonStage: 0, hitFlash: 0, remaining: 0, shield: 0, frozen: 0,
-      abilityT: 1 + this.rand() * 2,
+      summonStage: 0, hitFlash: 0, remaining: 0, shield: 0, frozen: 0, stunT: 0, vulnT: 0, brittleT: 0,
+      abilityT: 1 + this.rand() * 2, elite: null, size: def.size,
       off: { x: (this.rand() - 0.5) * 0.7, z: (this.rand() - 0.5) * 0.7 },
     };
+    // Elites: tougher, richer, with one extra trait.
+    const eliteChance = this.mode === 'stage' ? this.diff.elite : wave >= 10 ? Math.min(0.12, 0.02 + (wave - 10) * 0.006) : 0;
+    if ((forceElite || (!from && eliteChance && this.rand() < eliteChance)) && !def.boss && !def.golden && type !== 'slimelet') {
+      const trait = TRAIT_IDS[Math.floor(this.rand() * TRAIT_IDS.length)];
+      e.elite = trait;
+      e.hp = e.maxHp = Math.round(hp * ELITE.hp * (trait === 'giant' ? 1.5 : 1));
+      e.reward *= ELITE.reward;
+      e.lives = def.lives * ELITE.lives;
+      e.size = def.size * ELITE.size * (trait === 'giant' ? 1.25 : 1);
+      if (trait === 'armored') e.armor = Math.min(0.75, def.armor + 0.3);
+      if (trait === 'swift') e.speed *= 1.35;
+    }
+    e.reward = Math.round(e.reward);
     if (this.event?.id === 'fog') e.reward = Math.round(e.reward * 1.25);
     if (this.has('midas')) e.reward = Math.round(e.reward * 1.1);
     if (e.flying) {
@@ -379,8 +424,8 @@ export class Game {
   }
 
   effSpeed(e) {
-    if (e.frozen > 0) return 0;
-    return e.speed * (e.slowT > 0 ? 1 - e.slowMul : 1) * (e.flying ? 1 : this.terrainMul(e)) * (this.event?.id === 'storm' ? 1.2 : 1);
+    if (e.frozen > 0 || e.stunT > 0) return 0;
+    return e.speed * (e.slowT > 0 ? 1 - e.slowMul : 1) * (e.flying ? 1 : this.terrainMul(e)) * (this.event?.id === 'storm' ? 1.2 : 1) * (e.enraged ? 1.5 : 1);
   }
 
   // Returns true if the enemy reached the crystal.
@@ -413,6 +458,9 @@ export class Game {
   damage(e, amount, kind, source, opts = {}) {
     if (!e.alive) return;
     if (kind === 'phys' && !opts.pierce) amount *= 1 - e.armor;
+    if (opts.bossMul && (e.def.boss || e.elite)) amount *= opts.bossMul;
+    if (e.vulnT > 0) amount *= 1.25;
+    if (e.brittleT > 0 && e.frozen > 0) amount *= 1.5;
     if (e.shield > 0) {
       const absorbed = Math.min(e.shield, amount);
       e.shield -= absorbed;
@@ -436,6 +484,8 @@ export class Game {
       if (source && this.possessed && this.possessed.tower === source) this.tally.possessKills++;
       if (opts.wall) this.tally.wallKills++;
       if (e.def.golden) this.tally.golden++;
+      if (e.elite) this.tally.elites++;
+      if (e.type === 'titan') this.tally.titans++;
       if (this.has('shards') && e.slowT > 0) this.shardQueue.push({ x: e.pos.x, z: e.pos.z, wave: e.wave });
       this.emit('death', { enemy: e });
       if (e.def.split) {
@@ -453,13 +503,31 @@ export class Game {
     else e.frozen = Math.max(e.frozen, time);
   }
 
+  // Stunned enemies stop where they are; bosses shake it off quickly.
+  stun(e, time) {
+    if (!e.alive) return;
+    e.stunT = Math.max(e.stunT, e.def.boss ? time * 0.3 : time);
+  }
+
   // Shamans, healers and saboteurs act on a timer.
   ability(e, dt) {
     const d = e.def;
-    if (!d.shield && !d.heal && !d.sabotage) return;
+    if (!d.shield && !d.heal && !d.sabotage && !d.stomp && !d.overlord) return;
     e.abilityT -= dt;
-    if (e.abilityT > 0 || e.frozen > 0) return;
-    if (d.shield) {
+    if (e.abilityT > 0 || e.frozen > 0 || e.stunT > 0) return;
+    if (d.stomp) {
+      const A = ABILITY.stomp;
+      e.abilityT = A.every;
+      const hit = this.towers.filter((t) => Math.hypot(t.x - e.pos.x, t.z - e.pos.z) < A.radius && !(this.possessed && this.possessed.tower === t));
+      for (const t of hit) t.jam = Math.max(t.jam, A.time);
+      this.emit('stomp', { enemy: e, radius: A.radius, towers: hit });
+    } else if (d.overlord) {
+      const A = ABILITY.overlord;
+      e.abilityT = A.every;
+      const near = this.enemies.filter((o) => o !== e && o.alive && o.shield <= 0 && Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) < A.radius).slice(0, A.max);
+      for (const o of near) o.shield = o.maxHp * A.amount;
+      if (near.length) this.emit('shield', { enemy: e, targets: near });
+    } else if (d.shield) {
       const A = ABILITY.shield;
       e.abilityT = A.every;
       const near = this.enemies.filter((o) => o !== e && o.alive && o.shield <= 0 && Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) < A.radius).slice(0, A.max);
@@ -486,15 +554,22 @@ export class Game {
 
   checkSummon(e) {
     const ratio = e.hp / e.maxHp;
-    const stage = ratio < 0.33 ? 2 : ratio < 0.66 ? 1 : 0;
+    const elite = e.def.summons === 'elite';
+    const stage = elite ? (ratio < 0.25 ? 3 : ratio < 0.5 ? 2 : ratio < 0.75 ? 1 : 0) : (ratio < 0.33 ? 2 : ratio < 0.66 ? 1 : 0);
     while (e.summonStage < stage && e.alive) {
       e.summonStage++;
-      for (let i = 0; i < 5; i++) {
-        const m = this.spawnEnemy(i % 2 ? 'wolf' : 'goblin', e.wave, e);
+      const kinds = elite ? ['golem', 'wolf', 'goblin', 'shaman'] : ['goblin', 'wolf'];
+      const n = elite ? 4 : 5;
+      for (let i = 0; i < n; i++) {
+        const m = this.spawnEnemy(kinds[i % kinds.length], e.wave, e, elite);
         this.aliveByWave.set(e.wave, this.aliveByWave.get(e.wave) + 1);
         m.summoned = true;
       }
       this.emit('summon', { enemy: e });
+    }
+    if (e.def.overlord && !e.enraged && ratio < 0.3 && e.alive) {
+      e.enraged = true;
+      this.emit('enrage', { enemy: e });
     }
   }
 
@@ -509,7 +584,17 @@ export class Game {
     return dx * dx + dz * dz <= range * range;
   }
 
-  canHit(t, e) { return e.alive && (e.flying ? t.def.air : t.def.ground); }
+  canHit(t, e) { return e.alive && (e.flying ? t.def.air : t.def.ground !== false); }
+
+  findTargetExcept(t, range, list) {
+    let best = null, bestScore = -Infinity;
+    for (const e of this.enemies) {
+      if (list.includes(e) || !this.canHit(t, e) || !this.inRange(t, e, range)) continue;
+      const score = t.mode === 'strong' ? e.hp : t.mode === 'weak' ? -e.hp : -e.remaining;
+      if (score > bestScore) { bestScore = score; best = e; }
+    }
+    return best;
+  }
 
   findTarget(t, range, exclude = null) {
     let best = null, bestScore = -Infinity;
@@ -527,10 +612,12 @@ export class Game {
     return best;
   }
 
-  shootArrow(t, target, dmg, point = null) {
+  shootArrow(t, target, dmg, point = null, extra = {}) {
+    const s = this.stats(t);
     const p = {
-      id: nextId++, kind: 'arrow', tower: t, target, dmg, dmgKind: t.def.kind, pierce: !!this.stats(t).pierce,
-      pos: { x: t.x, y: 2.2 + t.level * 0.4, z: t.z }, speed: 30,
+      id: nextId++, kind: 'arrow', tower: t, target, dmg, dmgKind: t.def.kind, pierce: !!s.pierce,
+      stun: s.stun || 0, bossMul: s.bossMul || 0, ...extra,
+      pos: { x: t.x, y: t.isHero ? 1.3 : 2.2 + t.level * 0.4, z: t.z }, speed: extra.bolt ? 22 : 30,
       last: target ? { ...target.pos } : { x: point.x, y: 0.3, z: point.z },
     };
     if (!target) p.target = { alive: false, pos: p.last, def: { size: 0 } };
@@ -543,7 +630,8 @@ export class Game {
     const T = 0.55 + dist / 22;
     const p = {
       id: nextId++, kind: 'shell', tower: t, dmg, splash: s.splash * (big ? 2 : 1), dmgKind: t.def.kind, cluster: s.cluster || 0, big,
-      from: { x: t.x, y: 1.8 + t.level * 0.3, z: t.z }, to: { x: to.x, y: 0, z: to.z }, t: 0, T,
+      stun: s.stun || 0, burn: !!s.burn,
+      from: { x: t.x, y: t.isHero ? 1.2 : 1.8 + t.level * 0.3, z: t.z }, to: { x: to.x, y: 0, z: to.z }, t: 0, T,
       pos: { x: t.x, y: 1.8, z: t.z },
     };
     this.projectiles.push(p);
@@ -569,17 +657,17 @@ export class Game {
       hits.push(next);
       last = next;
     }
-    const points = hits.map((e) => ({ x: e.pos.x, y: e.pos.y + e.def.size * 0.6, z: e.pos.z }));
-    this.emit('chain', { tower: t, points });
-    hits.forEach((e, i) => this.damage(e, dmg * Math.pow(0.85, i), 'magic', t));
+    const points = hits.map((e) => ({ x: e.pos.x, y: e.pos.y + e.size * 0.6, z: e.pos.z }));
+    this.emit('chain', { tower: t, points, big: !!s.noDecay });
+    hits.forEach((e, i) => this.damage(e, dmg * (s.noDecay ? 1 : Math.pow(0.85, i)), 'magic', t));
   }
 
   // Focus beam: hitting the same enemy again and again stacks up damage.
-  beam(t, target, dmg) {
-    if (t.focusId === target.id) t.focus = Math.min(6, t.focus + 1);
+  beam(t, target, dmg, cap = 6) {
+    if (t.focusId === target.id) t.focus = Math.min(cap, t.focus + 1);
     else { t.focusId = target.id; t.focus = 0; }
     const k = 1 + 0.35 * t.focus;
-    this.emit('beam', { tower: t, target, power: t.focus / 6 });
+    this.emit('beam', { tower: t, target, power: Math.min(1, t.focus / 6), solar: cap > 6 });
     this.damage(target, dmg * k, 'magic', t);
   }
 
@@ -590,7 +678,12 @@ export class Game {
       if ((e.pos.x - cx) ** 2 + (e.pos.z - cz) ** 2 > radius * radius) continue;
       any = true;
       this.slow(e, s.slow, s.slowTime);
-      if (s.freeze && !e.def.boss && this.rand() < s.freeze) { e.frozen = Math.max(e.frozen, 1.2); this.emit('frozen', { enemy: e }); }
+      if (s.chill) e.vulnT = Math.max(e.vulnT, s.slowTime + 0.5);
+      if (s.freeze && !e.def.boss && this.rand() < s.freeze) {
+        e.frozen = Math.max(e.frozen, s.brittle ? 1.5 : 1.2);
+        if (s.brittle) e.brittleT = e.frozen;
+        this.emit('frozen', { enemy: e });
+      }
       this.damage(e, dmg, 'magic', t);
     }
     return any;
@@ -611,15 +704,20 @@ export class Game {
     t.aim = { x: target.pos.x, z: target.pos.z };
     if (atk === 'arrow') {
       this.shootArrow(t, target, s.dmg);
-      if (this.has('twin')) {
-        const other = this.findTarget(t, s.range, target);
-        if (other) this.shootArrow(t, other, s.dmg * 0.7);
+      // Extra arrows go to other enemies: the multishot tiers at full damage, the card at 70%.
+      const extra = (s.multi || 1) - 1 + (this.has('twin') ? 1 : 0);
+      const used = [target];
+      for (let i = 0; i < extra; i++) {
+        const other = this.findTargetExcept(t, s.range, used);
+        if (!other) break;
+        used.push(other);
+        this.shootArrow(t, other, i < (s.multi || 1) - 1 ? s.dmg : s.dmg * 0.7);
       }
     } else if (atk === 'cannon') {
       const dist = Math.hypot(target.pos.x - t.x, target.pos.z - t.z);
       this.shootShell(t, this.leadPoint(target, 0.55 + dist / 22), s, s.dmg);
     } else if (atk === 'chain') {
-      if (s.ramp) this.beam(t, target, s.dmg);
+      if (s.ramp) this.beam(t, target, s.dmg, s.ramp);
       else this.chain(t, target, s, s.dmg);
     }
     t.fireFlash = 1;
@@ -631,7 +729,9 @@ export class Game {
     let dmg = p.dmg;
     if (this.has('crit') && this.rand() < 0.25) { dmg *= 2.5; this.emit('crit', { pos: { ...e.pos } }); }
     if (p.tower.syn.has('iceArrow')) this.slow(e, 0.25, 1);
-    this.damage(e, dmg, p.dmgKind, p.tower, { pierce: p.pierce });
+    if (p.slow) this.slow(e, p.slow, p.slowTime);
+    this.damage(e, dmg, p.dmgKind, p.tower, { pierce: p.pierce, bossMul: p.bossMul });
+    if (p.stun && e.alive) this.stun(e, p.stun);
   }
 
   updateProjectiles(dt) {
@@ -639,7 +739,7 @@ export class Game {
       if (p.kind === 'arrow') {
         const tgt = p.target.alive ? p.target.pos : p.last;
         if (p.target.alive) Object.assign(p.last, p.target.pos);
-        const ty = tgt.y + p.target.def.size * 0.5;
+        const ty = tgt.y + (p.target.size ?? p.target.def.size) * 0.5;
         const dx = tgt.x - p.pos.x, dy = ty - p.pos.y, dz = tgt.z - p.pos.z;
         const d = Math.hypot(dx, dy, dz);
         const step = p.speed * dt;
@@ -667,7 +767,8 @@ export class Game {
             let dmg = p.dmg * (1 - 0.5 * (d / p.splash));
             if (shatter && e.slowT > 0) dmg *= 2;
             this.damage(e, dmg, p.dmgKind, p.tower);
-            if (this.has('burn') && e.alive) e.burn = { dps: (p.dmg * 0.5) / 2.5, t: 2.5, src: p.tower };
+            if ((this.has('burn') || p.burn) && e.alive) e.burn = { dps: (p.dmg * 0.5) / 2.5, t: 2.5, src: p.tower };
+            if (p.stun && e.alive) this.stun(e, p.stun);
           }
           this.emit('explode', { pos: p.to, radius: p.splash, small: !!p.bomblet, big: p.big });
           for (let i = 0; i < p.cluster; i++) {
@@ -676,7 +777,7 @@ export class Game {
             const r = p.splash * 0.9 + this.rand() * 1.2;
             const to = { x: p.to.x + Math.cos(a) * r, y: 0, z: p.to.z + Math.sin(a) * r };
             this.projectiles.push({
-              id: nextId++, kind: 'shell', tower: p.tower, dmg: p.dmg * 0.5, splash: 1.7, dmgKind: p.dmgKind, cluster: 0, bomblet: true,
+              id: nextId++, kind: 'shell', tower: p.tower, dmg: p.dmg * 0.5, splash: 1.7, dmgKind: p.dmgKind, cluster: 0, bomblet: true, burn: p.burn,
               from: { x: p.to.x, y: 0.4, z: p.to.z }, to, t: 0, T: 0.38, pos: { x: p.to.x, y: 0.4, z: p.to.z },
             });
             this.emit('shoot', { tower: p.tower, projectile: this.projectiles.at(-1), bomblet: true });
@@ -705,7 +806,7 @@ export class Game {
       m.t -= dt;
       if (m.t <= 0) {
         m.done = true;
-        const dmg = METEOR.dmg * (1 + 0.12 * Math.max(0, this.waveIndex)) * (this.has('meteorMaster') ? 1.3 : 1) * (this.has('thunderMeteor') ? 1.5 : 1);
+        const dmg = METEOR.dmg * (1 + 0.12 * Math.max(0, this.waveIndex)) * Math.sqrt(this.diff.hpMul) * (this.has('meteorMaster') ? 1.3 : 1) * (this.has('thunderMeteor') ? 1.5 : 1);
         const before = this.kills;
         for (const e of [...this.enemies]) {
           if (!e.alive) continue;
@@ -836,6 +937,199 @@ export class Game {
     return true;
   }
 
+  // ---------- Hero ----------
+  makeHero({ id, level = 1, stars = 1 }) {
+    const def = heroStats(id, level, stars);
+    this.hero = {
+      isHero: true, id: nextId++, heroId: id, type: 'hero', def, level: 0, stars, heroLevel: level,
+      x: 0, z: 0, c: -1, r: -1, placed: false, moving: false, goal: null,
+      cooldown: 0.5, skillCd: 6, dealt: 0, kills: 0, aim: null, fireFlash: 0, swing: 0,
+      syn: new Set(), mode: 'first', facing: Math.PI / 2,
+    };
+  }
+
+  heroSpotProblem(c, r) {
+    const b = this.board;
+    if (!inGrid(c, r) || !b.isLand(c, r)) return 'void';
+    if (b.isSpecial(c, r)) return 'special';
+    if (b.feature(c, r) === 'forest') return 'forest';
+    if (this.towerAt.has(this.key(c, r))) return 'taken';
+    return null;
+  }
+
+  // The first placement drops the hero in; later ones make it run there.
+  placeHero(c, r) {
+    const H = this.hero;
+    if (!H || this.state !== 'playing' || this.heroSpotProblem(c, r)) return false;
+    const w = tileToWorld(c, r);
+    if (!H.placed) {
+      Object.assign(H, { placed: true, c, r, x: w.x, z: w.z });
+      this.emit('heroPlace', { hero: H });
+      return true;
+    }
+    if (H.c === c && H.r === r && !H.moving) return false;
+    H.goal = { c, r, x: w.x, z: w.z };
+    H.moving = true;
+    this.emit('heroMove', { hero: H });
+    return true;
+  }
+
+  updateHero(dt) {
+    const H = this.hero;
+    if (!H || !H.placed) return;
+    H.fireFlash = Math.max(0, H.fireFlash - dt * 4);
+    H.swing = Math.max(0, H.swing - dt);
+    H.skillCd = Math.max(0, H.skillCd - dt);
+    if (H.moving) {
+      const dx = H.goal.x - H.x, dz = H.goal.z - H.z, d = Math.hypot(dx, dz), step = 7.5 * dt;
+      H.facing = Math.atan2(dx, dz);
+      if (d <= step) {
+        Object.assign(H, { x: H.goal.x, z: H.goal.z, c: H.goal.c, r: H.goal.r, moving: false, goal: null });
+        this.emit('heroArrive', { hero: H });
+      } else { H.x += (dx / d) * step; H.z += (dz / d) * step; }
+      return;
+    }
+    H.cooldown -= dt;
+    if (H.cooldown > 0) return;
+    const s = H.def;
+    const target = this.findTarget(H, s.range);
+    if (!target) { H.cooldown = 0.1; return; }
+    H.aim = { x: target.pos.x, z: target.pos.z };
+    H.facing = Math.atan2(target.pos.x - H.x, target.pos.z - H.z);
+    this.heroAttack(H, target, s);
+    H.cooldown = 1 / s.rate;
+    H.swing = 0.4;
+    H.fireFlash = 1;
+  }
+
+  heroAttack(H, target, s) {
+    if (s.attack === 'melee') {
+      const at = { x: target.pos.x, z: target.pos.z };
+      for (const e of [...this.enemies]) {
+        if (!this.canHit(H, e)) continue;
+        const d = e === target ? 0 : Math.hypot(e.pos.x - at.x, e.pos.z - at.z);
+        if (d > s.splash) continue;
+        this.damage(e, s.dmg * (e === target ? 1 : 0.6), s.kind, H, { pierce: s.pierce });
+        if (s.burn && e.alive) e.burn = { dps: s.dmg * 0.25, t: 2.5, src: H };
+      }
+      this.emit('heroSlash', { hero: H, pos: at, radius: s.splash, fire: !!s.burn });
+    } else if (s.attack === 'arrow') {
+      this.shootArrow(H, target, s.dmg);
+    } else if (s.attack === 'bolt') {
+      this.shootArrow(H, target, s.dmg, null, { bolt: true, slow: s.slow, slowTime: s.slowTime, dmgKind: 'magic' });
+    } else if (s.attack === 'line') {
+      let dx = target.pos.x - H.x, dz = target.pos.z - H.z;
+      const len = Math.hypot(dx, dz) || 1;
+      dx /= len; dz /= len;
+      const reach = s.range + 0.8;
+      for (const e of [...this.enemies]) {
+        if (!this.canHit(H, e)) continue;
+        const along = (e.pos.x - H.x) * dx + (e.pos.z - H.z) * dz;
+        const side = Math.abs((e.pos.x - H.x) * dz - (e.pos.z - H.z) * dx);
+        if (along >= -0.3 && along <= reach && side < 0.95) this.damage(e, s.dmg, s.kind, H, { pierce: s.pierce });
+      }
+      this.emit('heroLine', { hero: H, to: { x: H.x + dx * reach, z: H.z + dz * reach } });
+    } else if (s.attack === 'bomb') {
+      const dist = Math.hypot(target.pos.x - H.x, target.pos.z - H.z);
+      this.shootShell(H, this.leadPoint(target, 0.55 + dist / 22), s, s.dmg);
+    } else if (s.attack === 'chain') {
+      this.chain(H, target, s, s.dmg);
+    }
+  }
+
+  // The spot within reach with the most enemies around it.
+  crowdPoint(from, reach, radius, air = true) {
+    let best = null, bn = 0;
+    for (const e of this.enemies) {
+      if (!e.alive || (e.flying && !air) || Math.hypot(e.pos.x - from.x, e.pos.z - from.z) > reach) continue;
+      let n = 0;
+      for (const o of this.enemies) if (o.alive && Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) < radius) n += o.def.boss ? 3 : 1;
+      if (n > bn) { bn = n; best = { x: e.pos.x, z: e.pos.z }; }
+    }
+    return best;
+  }
+
+  heroSkillReady() {
+    const H = this.hero;
+    return !!H && H.placed && !H.moving && H.skillCd <= 0 && this.state === 'playing' && !this.draft;
+  }
+
+  castHeroSkill() {
+    if (!this.heroSkillReady()) return false;
+    const H = this.hero, s = H.def, P = s.skillPower, base = s.dmg;
+    if (!this.enemies.some((e) => e.alive)) { this.emit('heroNoTarget', { hero: H }); return false; }
+    const around = (r, fn) => {
+      for (const e of [...this.enemies]) if (e.alive && Math.hypot(e.pos.x - H.x, e.pos.z - H.z) <= r) fn(e);
+    };
+    const ev = { hero: H, skill: s.skill.id };
+    switch (s.skill.id) {
+      case 'bash':
+        around(3.8, (e) => { this.damage(e, base * 4 * P, 'phys', H); this.stun(e, 2); });
+        ev.radius = 3.8; break;
+      case 'whirl':
+        around(4.2, (e) => { this.damage(e, base * 4.5 * P, 'phys', H, { pierce: true }); this.slow(e, 0.5, 2.5); });
+        ev.radius = 4.2; break;
+      case 'blizzard':
+        around(8, (e) => { this.slow(e, 0.65, 4); this.damage(e, base * 2.5 * P, 'magic', H); });
+        ev.radius = 8; break;
+      case 'breath':
+        around(5.2, (e) => { this.damage(e, base * 5 * P, 'magic', H); if (e.alive) e.burn = { dps: base * 0.8 * P, t: 4, src: H }; });
+        this.zones.push({ x: H.x, z: H.z, r: 4, t: 3, max: 3, dps: base * 1.2 * P, kind: 'magic', src: H, type: 'fire' });
+        ev.radius = 5.2; break;
+      case 'rain': {
+        const at = this.crowdPoint(H, s.range + 2, 3.4);
+        if (!at) { this.emit('heroNoTarget', { hero: H }); return false; }
+        this.zones.push({ x: at.x, z: at.z, r: 3.4, t: 3, max: 3, dps: base * 2.4 * P, kind: 'phys', src: H, type: 'rain' });
+        ev.at = at; ev.radius = 3.4; break;
+      }
+      case 'bigbomb': {
+        const at = this.crowdPoint(H, s.range + 3, 4, false);
+        if (!at) { this.emit('heroNoTarget', { hero: H }); return false; }
+        this.bombs.push({ x: at.x, z: at.z, t: 0.8, r: 4.6, dmg: base * 9 * P, src: H });
+        ev.at = at; ev.radius = 4.6; break;
+      }
+      case 'shadow': {
+        const list = this.enemies.filter((e) => e.alive).sort((a, b) => a.remaining - b.remaining).slice(0, 10);
+        for (const e of list) this.damage(e, base * 6 * P, 'phys', H, { pierce: true });
+        ev.points = list.map((e) => ({ x: e.pos.x, y: e.pos.y + 0.6, z: e.pos.z })); break;
+      }
+      case 'stop': {
+        const t = 3 * Math.min(1.6, Math.sqrt(P));
+        for (const e of this.enemies) { if (!e.alive) continue; if (e.def.boss) this.slow(e, 0.7, t); else e.frozen = Math.max(e.frozen, t); }
+        ev.time = t; break;
+      }
+    }
+    H.skillCd = s.skillCd;
+    H.fireFlash = 1;
+    H.swing = 0.6;
+    this.tally.heroSkills++;
+    this.emit('heroSkill', ev);
+    return true;
+  }
+
+  // Areas that keep hurting (arrow rain, dragon fire) and the hero's delayed bomb.
+  updateZones(dt) {
+    for (const z of this.zones) {
+      z.t -= dt;
+      for (const e of [...this.enemies]) {
+        if (e.alive && Math.hypot(e.pos.x - z.x, e.pos.z - z.z) <= z.r) this.damage(e, z.dps * dt, z.kind, z.src, { silent: true });
+      }
+    }
+    this.zones = this.zones.filter((z) => z.t > 0);
+    for (const b of this.bombs) {
+      b.t -= dt;
+      if (b.t > 0) continue;
+      b.done = true;
+      for (const e of [...this.enemies]) {
+        if (!e.alive || e.flying) continue;
+        const d = Math.hypot(e.pos.x - b.x, e.pos.z - b.z);
+        if (d <= b.r) this.damage(e, b.dmg * (1 - 0.4 * d / b.r), 'phys', b.src);
+      }
+      this.emit('explode', { pos: { x: b.x, y: 0, z: b.z }, radius: b.r, big: true });
+    }
+    this.bombs = this.bombs.filter((b) => !b.done);
+  }
+
   // ---------- Main update ----------
   update(dt) {
     if (this.state !== 'playing' || this.draft) return;
@@ -850,7 +1144,7 @@ export class Game {
     for (const s of this.spawners) {
       s.timer -= dt;
       while (s.timer <= 0 && s.left > 0) {
-        this.spawnEnemy(s.type, s.wave);
+        this.spawnEnemy(s.type, s.wave, null, false, s.hpMul || 1);
         s.left--;
         s.timer += s.every;
       }
@@ -861,6 +1155,10 @@ export class Game {
       if (!e.alive) continue;
       if (e.slowT > 0) e.slowT -= dt;
       if (e.frozen > 0) e.frozen -= dt;
+      if (e.stunT > 0) e.stunT -= dt;
+      if (e.vulnT > 0) e.vulnT -= dt;
+      if (e.brittleT > 0) e.brittleT -= dt;
+      if (e.elite === 'regen' && e.hp < e.maxHp) e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.02 * dt);
       this.ability(e, dt);
       e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.burn) {
@@ -919,6 +1217,8 @@ export class Game {
       }
     }
 
+    this.updateHero(dt);
+    this.updateZones(dt);
     this.updateProjectiles(dt);
     this.updateMeteors(dt);
 
@@ -926,7 +1226,7 @@ export class Game {
     let guard = 0;
     while (this.shardQueue.length && guard++ < 40) {
       const s = this.shardQueue.shift();
-      const dmg = 30 + 8 * s.wave;
+      const dmg = (30 + 8 * s.wave) * Math.sqrt(this.diff.hpMul);
       this.emit('shards', { pos: s });
       for (const e of [...this.enemies]) {
         if (!e.alive) continue;

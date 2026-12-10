@@ -69,10 +69,17 @@ export function buildIsland(scene) {
   const CAP = GRID_W * GRID_H;
 
   // ----- Land tiles (instanced Kenney tiles; route cells use the dirt tile) -----
-  const grassGeo = geometry('tile').clone().scale(TILE, 1.4, TILE).translate(0, -0.28, 0);
+  let theme = 'grass';
+  const tileGeo = (name) => geometry(name).clone().scale(TILE, 1.4, TILE).translate(0, name.includes('dirt') ? -0.2 : -0.28, 0);
+  const grassGeo = tileGeo('tile');
+  const GEO = {
+    grass: { grass: grassGeo, path: null, trees: null, stones: null },
+    snow: { grass: tileGeo('snow-tile'), path: tileGeo('snow-tile-dirt'), trees: [geometry('snow-detail-tree'), geometry('snow-detail-tree-large')], stones: geometry('snow-detail-rocks') },
+  };
   const grass = new THREE.InstancedMesh(grassGeo, mats.td, CAP);
   grass.receiveShadow = true;
-  const pathGeo = geometry('tile-dirt').clone().scale(TILE, 1.4, TILE).translate(0, -0.2, 0);
+  const pathGeo = tileGeo('tile-dirt');
+  GEO.grass.path = pathGeo;
   const path = new THREE.InstancedMesh(pathGeo, mats.td, CAP);
   path.receiveShadow = true;
   const dirtGeo = new THREE.BoxGeometry(TILE * 0.995, 0.45, TILE * 0.995).translate(0, -0.5, 0);
@@ -96,6 +103,8 @@ export function buildIsland(scene) {
   const wind = new THREE.InstancedMesh(windGeo, new THREE.MeshBasicMaterial({ color: '#e8fbff', transparent: true, opacity: 0.8, depthWrite: false }), CAP * 2);
   const treeGeos = [geometry('detail-tree'), geometry('detail-tree-large')];
   const trees = treeGeos.map((g) => { const m = new THREE.InstancedMesh(g, mats.td, CAP * 3); m.castShadow = true; m.receiveShadow = true; return m; });
+  GEO.grass.trees = treeGeos;
+  GEO.grass.stones = geometry('detail-rocks');
   const stones = new THREE.InstancedMesh(geometry('detail-rocks'), mats.td, CAP);
   stones.castShadow = true; stones.receiveShadow = true;
   const blade = new THREE.ConeGeometry(0.06, 0.45, 3).translate(0, 0.22, 0);
@@ -140,11 +149,11 @@ export function buildIsland(scene) {
       const f = b.feat[i];
       m4.makeTranslation(x, y, z);
       const road = onRoute.has(i);
-      col.set(f === 'swamp' ? '#b9c99a' : f === 'wind' ? '#e4fbff' : f === 'vein' ? '#efe2ff' : (c + r) % 2 ? '#ffffff' : '#eef6ea');
+      col.set(f === 'swamp' ? '#b9c99a' : f === 'wind' ? '#e4fbff' : f === 'vein' ? '#efe2ff' : (c + r) % 2 ? '#ffffff' : theme === 'snow' ? '#eef3ff' : '#eef6ea');
       if (road) {
         path.setMatrixAt(counts.path, m4);
         // The kit's dirt reads pink under the warm light; pull it toward sandy brown.
-        path.setColorAt(counts.path++, col.set((c + r) % 2 ? '#f4dcae' : '#ead0a0'));
+        path.setColorAt(counts.path++, col.set(theme === 'snow' ? ((c + r) % 2 ? '#f6ecdf' : '#ecdcc8') : (c + r) % 2 ? '#f4dcae' : '#ead0a0'));
       } else {
         grass.setMatrixAt(counts.grass, m4);
         grass.setColorAt(counts.grass++, col);
@@ -213,7 +222,7 @@ export function buildIsland(scene) {
     rocks.forEach((m, k) => { m.count = counts.rock[k]; m.instanceMatrix.needsUpdate = true; });
     trees.forEach((m, k) => { m.count = counts.tree[k]; m.instanceMatrix.needsUpdate = true; });
     swamp.count = counts.swamp; vein.count = counts.vein; wind.count = counts.wind;
-    tufts.count = counts.tuft; flowers.count = counts.flower;
+    tufts.count = theme === 'snow' ? 0 : counts.tuft; flowers.count = theme === 'grass' ? counts.flower : theme === 'autumn' ? Math.floor(counts.flower / 2) : 0;
     for (const m of [grass, dirt, swamp, vein, wind, tufts, flowers]) m.instanceMatrix.needsUpdate = true;
     if (grass.instanceColor) grass.instanceColor.needsUpdate = true;
     if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
@@ -237,7 +246,9 @@ export function buildIsland(scene) {
     } else falls.visible = false;
   }
 
+  let lastNow = 0;
   function syncBoard(board, now) {
+    lastNow = now;
     if (board !== boardRef) {
       boardRef = board;
       placeLandmarks(board);
@@ -418,9 +429,34 @@ export function buildIsland(scene) {
     flags.push(g);
   }
 
+  // Falling snow or leaves, depending on the region.
+  const FALL = 260;
+  const fallGeo = new THREE.BufferGeometry();
+  const fallPos = new Float32Array(FALL * 3), fallVel = new Float32Array(FALL * 2);
+  for (let i = 0; i < FALL; i++) {
+    fallPos.set([(Math.random() - 0.5) * 50, Math.random() * 18, (Math.random() - 0.5) * 34], i * 3);
+    fallVel.set([0.6 + Math.random(), Math.random() * 6.28], i * 2);
+  }
+  fallGeo.setAttribute('position', new THREE.BufferAttribute(fallPos, 3));
+  const fallPts = new THREE.Points(fallGeo, new THREE.PointsMaterial({ size: 0.22, color: '#ffffff', transparent: true, opacity: 0.9, depthWrite: false }));
+  fallPts.visible = false;
+  fallPts.frustumCulled = false;
+  root.add(fallPts);
+
   let health = 1;
   function update(time, dt) {
     windTime.value = time;
+    if (fallPts.visible) {
+      const leaves = theme === 'autumn';
+      for (let i = 0; i < FALL; i++) {
+        const v = fallVel[i * 2], ph = fallVel[i * 2 + 1];
+        fallPos[i * 3 + 1] -= v * dt * (leaves ? 1.1 : 1.6);
+        fallPos[i * 3] += Math.sin(time * (leaves ? 1.6 : 0.8) + ph) * dt * (leaves ? 1.4 : 0.6) + dt * 0.5;
+        if (fallPos[i * 3 + 1] < -6) { fallPos[i * 3 + 1] = 14 + Math.random() * 4; fallPos[i * 3] = (Math.random() - 0.5) * 50; }
+        if (fallPos[i * 3] > 25) fallPos[i * 3] -= 50;
+      }
+      fallGeo.attributes.position.needsUpdate = true;
+    }
     fallMat.uniforms.time.value = time;
     for (const b of birds) {
       const u = b.userData;
@@ -469,6 +505,23 @@ export function buildIsland(scene) {
     setTime(k) {
       cloudMat.emissiveIntensity = 0.18 * (1 - k * 0.85);
       fallMat.opacity = 1;
+    },
+    // Region look: grass (the kit as it is), autumn (recoloured leaves) or snow (snow tiles).
+    setTheme(t) {
+      if (t === theme) return;
+      theme = t;
+      const g = GEO[t === 'snow' ? 'snow' : 'grass'];
+      const m = t === 'autumn' ? mats.autumn : mats.td;
+      grass.geometry = g.grass; path.geometry = g.path; stones.geometry = g.stones;
+      trees.forEach((tr, k) => { tr.geometry = g.trees[k]; tr.material = m; });
+      grass.material = m; path.material = m; stones.material = m;
+      tuftMat.color.set(t === 'autumn' ? '#c98a32' : '#4f9a3a');
+      dirt.material.color.set(t === 'snow' ? '#9fb3c8' : '#b87448');
+      fallPts.visible = t !== 'grass';
+      fallPts.material.color.set(t === 'autumn' ? '#ff9a3a' : '#ffffff');
+      fallPts.material.size = t === 'autumn' ? 0.32 : 0.22;
+      version = -1;
+      if (boardRef) syncBoard(boardRef, lastNow);
     },
   };
   return api;

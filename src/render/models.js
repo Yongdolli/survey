@@ -1,7 +1,8 @@
 // Tower and enemy models: Kenney asset pieces (CC0) plus a few primitives for glows and the
 // creatures the packs don't cover (wolf and bat).
 import * as THREE from 'three';
-import { piece, mats, character } from './assets.js';
+import { piece, mats, character, characterNode } from './assets.js';
+import { HEROES, RARITY } from '../game/heroes.js';
 
 const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85, ...o });
 const glow = (color, emissive, intensity = 2.5) => new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: intensity, flatShading: true, roughness: 0.3 });
@@ -57,7 +58,7 @@ function stack(g, names, material) {
   return { top: y, lastBase: last };
 }
 
-export function buildTower(type, level, branch = null) {
+export function buildTower(type, level, branch = null, ultimate = false) {
   const g = new THREE.Group();
   const parts = { group: g, head: null, muzzle: new THREE.Object3D(), orb: null, spinners: [] };
   const L = level;
@@ -152,7 +153,30 @@ export function buildTower(type, level, branch = null) {
     g.add(parts.muzzle);
   }
 
+  if (ultimate) addCrown(g, parts, type);
   return parts;
+}
+
+// Tier 4: a floating golden crown and a glowing halo mark the tower's final form.
+const ULT_COLOR = { arrow: '#ffd76a', cannon: '#ff8a3a', frost: '#8fe9ff', arcane: '#e08aff' };
+function addCrown(g, parts, type) {
+  const box = new THREE.Box3().setFromObject(g);
+  const top = box.max.y;
+  const crown = new THREE.Group();
+  crown.position.y = top + 0.55;
+  const band = add(crown, new THREE.CylinderGeometry(0.42, 0.36, 0.2, 8, 1, true), M.gold, 0, 0, 0, false);
+  band.material = M.gold;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    add(crown, new THREE.ConeGeometry(0.08, i % 2 ? 0.22 : 0.34, 4), M.gold, Math.cos(a) * 0.4, 0.18 + (i % 2 ? 0 : 0.06), Math.sin(a) * 0.4, false);
+  }
+  const gem = glow('#ffffff', ULT_COLOR[type], 3.2);
+  add(crown, new THREE.OctahedronGeometry(0.13, 0), gem, 0, 0.05, 0, false);
+  g.add(crown);
+  const halo = add(g, new THREE.TorusGeometry(1.15, 0.05, 6, 40).rotateX(Math.PI / 2), glow('#ffffff', ULT_COLOR[type], 2.6), 0, 0.25, 0, false);
+  parts.spinners.push({ obj: crown, bob: { y: crown.position.y, speed: 2 } });
+  parts.spinners.push({ obj: halo, pulse: true });
+  g.scale.setScalar(1.06);
 }
 
 export function animateTower(parts, tower, time, dt) {
@@ -189,6 +213,12 @@ export function animateTower(parts, tower, time, dt) {
       sp.obj.rotation.y = time * sp.tumble * 0.7;
     } else if (sp.wave) {
       sp.obj.rotation.y = Math.sin(time * 3 + tower.id) * 0.35;
+    } else if (sp.bob) {
+      sp.obj.position.y = sp.bob.y + Math.sin(time * sp.bob.speed + tower.id) * 0.12;
+      sp.obj.rotation.y += dt * 1.2;
+    } else if (sp.pulse) {
+      sp.obj.scale.setScalar(1 + Math.sin(time * 3 + tower.id) * 0.05);
+      sp.obj.material.emissiveIntensity = 2 + Math.sin(time * 4 + tower.id) * 0.8;
     }
   }
 }
@@ -211,6 +241,8 @@ const CHARS = {
   healer: { file: 'character-female-c', height: 1.45, tint: '#ffffff' },
   saboteur: { file: 'character-worker', height: 1.5, tint: '#d9d2c8' },
   golden: { file: 'character-zombie', height: 1.5, tint: '#ffd257', gold: true },
+  titan: { file: 'character-robot', height: 3.7, tint: '#a3927c' },
+  overlord: { file: 'character-knight', height: 4.1, tint: '#7a2f3f' },
 };
 
 function buildCharacter(type) {
@@ -230,6 +262,27 @@ function buildCharacter(type) {
   walk.play();
   walk.time = Math.random() * walk.getClip().duration;
   const wings = [];
+  if (type === 'titan') {
+    // Boulders on the shoulders and a cracked glowing core.
+    const rock = mat('#857a6c');
+    for (const side of [-1, 1]) add(body, new THREE.DodecahedronGeometry(0.42, 0), rock, side * 0.75, def.height * 0.74, -0.05);
+    add(body, new THREE.IcosahedronGeometry(0.22, 0), glow('#ffb35a', '#ff6a1a', 3), 0, def.height * 0.55, 0.42, false);
+    const aura = add(g, new THREE.RingGeometry(1.2, 1.6, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ff9a4a', transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false }), 0, 0.06, 0, false);
+    wings.push({ aura });
+  }
+  if (type === 'overlord') {
+    const flame = new THREE.MeshBasicMaterial({ color: '#ff3a4a', transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false });
+    const aura = add(g, new THREE.RingGeometry(1.3, 1.9, 32).rotateX(-Math.PI / 2), flame, 0, 0.06, 0, false);
+    wings.push({ aura });
+    const crown = new THREE.Group();
+    crown.position.y = def.height * 0.98;
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      add(crown, new THREE.ConeGeometry(0.09, 0.5, 4), glow('#ffd0d0', '#ff2a3a', 3), Math.cos(a) * 0.36, 0.2, Math.sin(a) * 0.36, false);
+    }
+    body.add(crown);
+    wings.push({ bob: crown });
+  }
   if (type === 'king') {
     const aura = add(g, new THREE.RingGeometry(0.9, 1.3, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#c94dff', transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }), 0, 0.06, 0, false);
     wings.push({ aura });
@@ -362,3 +415,104 @@ export function animateEnemy(m, e, time, dt, scale) {
   }
   m.group.scale.setScalar(scale);
 }
+
+// ---------------- Heroes ----------------
+// A hero is a Mini Characters figure with its weapon in hand, a rarity ring under its feet
+// and, for the mages, a floating orb.
+const HERO_HEIGHT = 1.75;
+export function buildHero(id) {
+  const h = HEROES[id];
+  const g = new THREE.Group();
+  const body = new THREE.Group();
+  g.add(body);
+  const material = mats.chars.clone();
+  material.userData.baseEmissive = material.emissive.clone();
+  material.userData.baseIntensity = material.emissiveIntensity;
+  const c = character(h.model, material);
+  const k = HERO_HEIGHT / c.size.y;
+  c.obj.scale.setScalar(k);
+  body.add(c.obj);
+  const hold = (node, name, o) => {
+    const joint = characterNode(c.obj, node);
+    if (!joint) return null;
+    const w = piece(name, mats.chars);
+    w.position.set(...o.pos);
+    w.rotation.set(...o.rot);
+    w.scale.setScalar(o.scale || 1);
+    joint.add(w);
+    return w;
+  };
+  const GRIP = {
+    'weapon-sword': { pos: [-0.02, -0.12, 0.04], rot: [1.0, 0, 0] },
+    'weapon-spear': { pos: [-0.02, -0.34, -0.02], rot: [0.28, 0, 0], scale: 1.15 },
+    'weapon-bow': { pos: [0, -0.11, 0.04], rot: [0, 0, 0] },
+    'weapon-shooter': { pos: [-0.01, -0.12, 0.0], rot: [0, 0, 0] },
+    'shield-round': { pos: [0.05, -0.06, 0.06], rot: [0, -Math.PI / 2, 0], scale: 0.85 },
+    'shield-rectangle': { pos: [0.05, -0.14, 0.04], rot: [0, -Math.PI / 2, 0], scale: 0.9 },
+  };
+  if (h.right) hold('arm-right', h.right, GRIP[h.right]);
+  if (h.left) hold('arm-left', h.left, GRIP[h.left]);
+  const extras = {};
+  if (h.orb) {
+    extras.orb = add(body, new THREE.IcosahedronGeometry(0.17, 1), glow('#ffffff', h.orb, 3), 0.55, HERO_HEIGHT * 0.78, 0.25, false);
+  }
+  if (h.aura) {
+    // Dragon rider: small glowing wings on the back.
+    for (const side of [-1, 1]) {
+      const shape = new THREE.Shape();
+      shape.moveTo(0, 0); shape.lineTo(0.55, 0.35); shape.lineTo(0.62, 0.05); shape.lineTo(0.38, -0.1); shape.lineTo(0, -0.12);
+      const geo = new THREE.ShapeGeometry(shape);
+      if (side < 0) geo.scale(-1, 1, 1);
+      const wing = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#ffb35a', emissive: '#ff6a1a', emissiveIntensity: 1.6, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }));
+      wing.position.set(side * 0.12, HERO_HEIGHT * 0.62, -0.22);
+      wing.rotation.y = side * 0.5;
+      body.add(wing);
+      (extras.wings ||= []).push({ wing, side });
+    }
+  }
+  const color = RARITY[h.rarity].color;
+  const ring = add(g, new THREE.RingGeometry(0.62, 0.8, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.6), transparent: true, opacity: 0.75, depthWrite: false }), 0, 0.08, 0, false);
+  ring.renderOrder = 4;
+  const actions = c.actions;
+  actions.idle.play();
+  return { group: g, body, mixer: c.mixer, actions, height: HERO_HEIGHT, ring, extras, mats: [material], current: 'idle', attackAnim: h.anim };
+}
+
+// Switch between idle, running and the attack clip.
+function heroPlay(m, name, fade = 0.12) {
+  if (m.current === name || !m.actions[name]) return;
+  const next = m.actions[name];
+  const prev = m.actions[m.current];
+  next.reset();
+  if (name === m.attackAnim || name === 'emote-yes') { next.setLoop(THREE.LoopOnce, 1); next.clampWhenFinished = false; }
+  next.fadeIn(fade).play();
+  if (prev) prev.fadeOut(fade);
+  m.current = name;
+}
+
+export function animateHero(m, H, time, dt) {
+  if (H.moving) heroPlay(m, 'sprint');
+  else if (H.swing > 0) {
+    if (m.current !== m.attackAnim && m.current !== 'emote-yes') {
+      heroPlay(m, m.attackAnim, 0.06);
+      m.actions[m.attackAnim].timeScale = 1.6;
+    }
+  } else if (m.current !== 'idle') {
+    const a = m.actions[m.current];
+    if (!a || !a.isRunning() || m.current === 'sprint') heroPlay(m, 'idle', 0.2);
+  }
+  m.mixer.update(dt);
+  let d = H.facing - m.group.rotation.y;
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  m.group.rotation.y += d * Math.min(1, dt * 12);
+  m.ring.rotation.y += dt * 0.8;
+  m.ring.material.opacity = 0.55 + Math.sin(time * 3) * 0.2;
+  if (m.extras.orb) {
+    m.extras.orb.position.y = m.height * 0.78 + Math.sin(time * 2.4) * 0.12;
+    m.extras.orb.rotation.y += dt * 2;
+    m.extras.orb.scale.setScalar(1 + H.fireFlash * 0.5);
+  }
+  for (const w of m.extras.wings || []) w.wing.rotation.y = w.side * (0.5 + Math.sin(time * 4) * 0.25);
+}
+
+export function heroCheer(m) { heroPlay(m, 'emote-yes', 0.1); }

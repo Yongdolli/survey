@@ -93,12 +93,14 @@ export const ENEMIES = {
   golem:  { name: '강철 골렘', hp: 190, speed: 1.35, armor: 0.4, reward: 15, lives: 2,  size: 1.5 },
   bat:    { name: '박쥐',     hp: 48,  speed: 2.3, armor: 0,    reward: 8,   lives: 1,  size: 0.9, flying: true },
   ogre:   { name: '약탈자 대장', hp: 900, speed: 1.05, armor: 0.25, reward: 120, lives: 5, size: 2.4, boss: true, slowResist: 0.5 },
-  king:   { name: '그림자 왕', hp: 2400, speed: 0.95, armor: 0.3, reward: 300, lives: 12, size: 3.0, boss: true, slowResist: 0.5, summons: true },
+  king:   { name: '그림자 왕', hp: 2400, speed: 0.95, armor: 0.3, reward: 300, lives: 10, size: 3.0, boss: true, slowResist: 0.5, summons: true },
   slime:  { name: '슬라임',   hp: 105, speed: 1.9, armor: 0,    reward: 4,   lives: 1,  size: 1.0, split: 'slimelet', desc: '쓰러지면 꼬마 슬라임 둘로 나뉘어요' },
   slimelet: { name: '꼬마 슬라임', hp: 38, speed: 2.7, armor: 0, reward: 2,  lives: 1,  size: 0.6 },
   shaman: { name: '주술사',   hp: 85,  speed: 2.0, armor: 0,    reward: 12,  lives: 1,  size: 1.0, shield: true, desc: '주변 적에게 보호막을 씌워요' },
   healer: { name: '치유사',   hp: 95,  speed: 2.1, armor: 0,    reward: 12,  lives: 1,  size: 1.0, heal: true, desc: '주변 적의 체력을 회복시켜요' },
   saboteur: { name: '방해꾼', hp: 120, speed: 2.6, armor: 0.15, reward: 14,  lives: 1,  size: 1.0, sabotage: true, desc: '가까운 포탑을 잠깐 고장 내요' },
+  titan: { name: '바위 거인', hp: 1700, speed: 0.72, armor: 0.45, reward: 260, lives: 10, size: 3.4, boss: true, slowResist: 0.6, stomp: true, desc: '발을 구르면 주변 포탑이 잠깐 멈춰요' },
+  overlord: { name: '재앙의 군주', hp: 2600, speed: 0.68, armor: 0.35, reward: 900, lives: 40, size: 3.8, boss: true, slowResist: 0.6, summons: 'elite', overlord: true, desc: '정예 부하를 부르고, 체력이 줄면 분노해서 빨라져요' },
   golden: { name: '황금 고블린', hp: 150, speed: 3.6, armor: 0.2, reward: 110, lives: 0, size: 1.0, golden: true, desc: '잡으면 큰 골드, 놓쳐도 생명은 줄지 않아요' },
 };
 
@@ -107,6 +109,8 @@ export const ABILITY = {
   shield: { every: 4.5, radius: 4.2, amount: 0.35, max: 6 },
   heal: { every: 2.2, radius: 3.6, amount: 0.1 },
   sabotage: { every: 5.5, radius: 5.0, time: 3.0 },
+  stomp: { every: 7, radius: 5.2, time: 1.6 },
+  overlord: { every: 6, radius: 6, amount: 0.3, max: 10 },
 };
 
 // Each wave: list of groups. delay = seconds after wave start before group begins.
@@ -210,14 +214,14 @@ export const CARDS = {
   training:  { name: '전투 훈련', max: 3, rare: false, desc: '모든 포탑 피해 +12%.' },
   precision: { name: '정밀 조준', max: 2, rare: false, desc: '모든 포탑 사거리 +10%.' },
   meteorMaster: { name: '유성 마스터', max: 1, rare: false, desc: '유성 재사용 시간 -40%, 피해 +30%.' },
-  interest:  { name: '하늘 은행', max: 1, rare: false, desc: '웨이브를 막을 때마다 가진 골드의 10%를 이자로 받아요 (최대 60).' },
+  interest:  { name: '하늘 은행', max: 1, rare: false, desc: '라운드를 막을 때마다 가진 골드의 10%를 이자로 받아요 (최대 60).' },
   shield:    { name: '수정 방패', max: 2, rare: false, desc: '생명 +5 (최대치도 함께 늘어요).' },
   discount:  { name: '장인의 할인', max: 1, rare: false, desc: '포탑 설치와 업그레이드 비용 -15%.' },
   bounty:    { name: '현상금', max: 1, rare: false, desc: '적 처치 골드 +25%.' },
   execute:   { name: '처형', max: 1, rare: true, desc: '포탑 공격을 받은 일반 적의 체력이 12% 아래면 즉시 쓰러져요.' },
   possess:   { name: '숙련된 조종사', max: 1, rare: false, desc: '포탑 탑승 시간 +5초, 재사용 시간 -40%.' },
   thunderMeteor: { name: '천둥 유성', max: 1, rare: true, locked: 'meteor10', desc: '유성 피해 +50%, 맞은 적이 2초 동안 멈춰요.' },
-  midas:     { name: '미다스의 손', max: 1, rare: true, locked: 'golden', desc: '처치 골드 +10%, 웨이브 보너스 +50%.' },
+  midas:     { name: '미다스의 손', max: 1, rare: true, locked: 'golden', desc: '처치 골드 +10%, 라운드 보너스 +50%.' },
   ace:       { name: '하늘의 에이스', max: 1, rare: true, locked: 'pilot', desc: '탑승 중 피해가 2.5배에서 3.5배로, 특수기를 두 번 쓸 수 있어요.' },
 };
 
@@ -243,7 +247,7 @@ export const SPECIALS = {
 
 // Game modes
 export const MODES = {
-  campaign: { name: '모험', desc: '15웨이브를 막고 수정을 지키세요' },
-  endless: { name: '무한', desc: '끝없이 몰려오는 적을 몇 웨이브까지 버틸까요' },
+  stage: { name: '모험', desc: '섬을 하나씩 되찾으며 나아가요' },
+  endless: { name: '무한', desc: '끝없이 몰려오는 적을 몇 라운드까지 버틸까요' },
   daily: { name: '오늘의 도전', desc: '오늘 하루 모두가 같은 섬, 같은 보상으로 겨뤄요' },
 };

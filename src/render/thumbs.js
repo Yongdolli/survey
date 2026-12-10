@@ -1,6 +1,7 @@
 // Renders small portrait images of towers and enemies for the UI, using the real models.
 import * as THREE from 'three';
-import { buildTower, buildEnemy } from './models.js';
+import { buildTower, buildEnemy, buildHero } from './models.js';
+import { HERO_ORDER } from '../game/heroes.js';
 
 export function makeThumbnails() {
   const size = 160;
@@ -10,7 +11,7 @@ export function makeThumbnails() {
   try {
     renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
   } catch {
-    return { tower: {}, enemy: {} };
+    return { tower: {}, enemy: {}, hero: {} };
   }
   renderer.setSize(size, size, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -35,8 +36,8 @@ export function makeThumbnails() {
   }
 
   const tower = {};
-  const towerShot = (type, level, branch) => {
-    const p = buildTower(type, level, branch);
+  const towerShot = (type, level, branch, ultimate = false) => {
+    const p = buildTower(type, level, branch, ultimate);
     if (p.head) p.head.rotation.y = 0.9;
     const box = new THREE.Box3().setFromObject(p.group);
     return shot(p.group, box.max.y);
@@ -44,16 +45,27 @@ export function makeThumbnails() {
   for (const type of ['arrow', 'cannon', 'frost', 'arcane']) {
     tower[type] = towerShot(type, 1);
     // Portraits of the two top-level branches, keyed like "arrow:a".
-    for (const b of ['a', 'b']) tower[`${type}:${b}`] = towerShot(type, 2, b);
+    // Portraits of the tier-3 and tier-4 looks of each path, keyed like "arrow:a" and "arrow:a:u".
+    for (const b of ['a', 'b']) {
+      tower[`${type}:${b}`] = towerShot(type, 2, b);
+      tower[`${type}:${b}:u`] = towerShot(type, 2, b, true);
+    }
   }
   const enemy = {};
-  for (const type of ['goblin', 'wolf', 'golem', 'bat', 'ogre', 'king', 'slime', 'slimelet', 'shaman', 'healer', 'saboteur', 'golden']) {
+  for (const type of ['goblin', 'wolf', 'golem', 'bat', 'ogre', 'king', 'slime', 'slimelet', 'shaman', 'healer', 'saboteur', 'golden', 'titan', 'overlord']) {
     const m = buildEnemy(type);
     if (type === 'bat') m.body.position.y = 0.5;
     if (m.mixer) { m.actions.walk.stop(); m.actions.idle.play(); m.mixer.update(0.3); }
     enemy[type] = shot(m.group, Math.max(1, m.height), 0.5);
   }
+  const hero = {};
+  for (const id of HERO_ORDER) {
+    const m = buildHero(id);
+    m.ring.visible = false;
+    m.mixer.update(0.4);
+    hero[id] = shot(m.group, m.height * 0.82, 0.45);
+  }
   renderer.dispose();
   renderer.forceContextLoss?.();
-  return { tower, enemy };
+  return { tower, enemy, hero };
 }

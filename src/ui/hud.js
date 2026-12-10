@@ -1,6 +1,9 @@
 // DOM user interface: top bar, build bar, tower panel, toasts and screens.
-import { TOWERS, TOWER_ORDER, ENEMIES, TARGET_MODES, DIFFICULTIES, METEOR, CARDS, SYNERGIES, MAX_LEVEL, EVENTS, SPECIALS, MODES } from '../game/data.js';
-import { FEATURES, MAPS, MAP_ORDER, Board } from '../game/map.js';
+import { TOWERS, TOWER_ORDER, ENEMIES, TARGET_MODES, METEOR, CARDS, SYNERGIES, EVENTS, SPECIALS, MODES } from '../game/data.js';
+import { FEATURES, MAPS, Board } from '../game/map.js';
+import { STAGES, REGIONS, stageOf, STAGE_COUNT, stageReward } from '../game/stages.js';
+import { UPGRADES } from '../game/upgrades.js';
+import { HEROES, HERO_ORDER, RARITY, RARITY_ORDER, MAX_LEVEL as HERO_MAX, MAX_STARS, STAR_COST, levelCost, heroStats, heroPower, SUMMON, rollRarity, heroesOf } from '../game/heroes.js';
 import { progress, ACHIEVEMENTS } from '../progress.js';
 
 export const ICONS = {
@@ -26,6 +29,8 @@ export const ICONS = {
   storm: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 15a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 8 3.5 3.5 0 0 1 18 15z"/><path fill="#ffd84a" d="M12.5 13l-3 5h2.4l-1.4 4 4.5-6h-2.6l1.6-3z"/></svg>',
   fog: '<svg viewBox="0 0 24 24"><path d="M3 8h12M6 12h15M3 16h13M8 20h10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
   goldGoblin: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8" fill="#ffd84a"/><path d="M4 9l-2-4 5 2.5M20 9l2-4-5 2.5" fill="#ffd84a"/><circle cx="9.3" cy="12.5" r="1.3" fill="#1d2445"/><circle cx="14.7" cy="12.5" r="1.3" fill="#1d2445"/><path d="M9.5 16.2c1.6 1 3.4 1 5 0" stroke="#1d2445" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>',
+  gem: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 3h10l4.5 6L12 21.5 2.5 9z"/><path fill="#fff" opacity=".45" d="M7 3l2.6 6H2.5zM12 9h7.4L17 3z"/><path fill="#000" opacity=".12" d="M12 21.5L9.6 9h4.8z"/></svg>',
+  sword: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19.5 2.5l2 2-9.8 9.8-2-2z"/><path fill="currentColor" d="M6.2 13.4l4.4 4.4-1.6 1.6-1.4-1.4-2.6 2.6a1.5 1.5 0 0 1-2.1-2.1l2.6-2.6-1-1z"/></svg>',
   bolt: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M13.5 2L5 13.5h5.5L9 22l9-12h-5.6z"/></svg>',
 };
 
@@ -72,6 +77,12 @@ function cardIcon(id, thumbs) {
   if (id === 'interest' || id === 'bounty' || id === 'discount' || id === 'midas') return ICONS.bank;
   if (id === 'possess' || id === 'ace') return ICONS.pilot;
   return ICONS.spark;
+}
+
+// Korean particle after a word: 이/가, 을/를, 은/는 depending on the final consonant.
+export function josa(word, withFinal, without) {
+  const c = word.charCodeAt(word.length - 1) - 0xac00;
+  return word + (c >= 0 && c < 11172 && c % 28 ? withFinal : without);
 }
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -125,12 +136,14 @@ export function createHud(thumbs, handlers) {
       <span class="key">${t.key}</span><img src="${thumbs.tower[type] || ''}" alt=""><div class="nm">${t.name}</div>
       <div class="cost"><span class="ic">${ICONS.coin}</span>${t.levels[0].cost}</div></button>`;
   }).join('') + `<div class="divider pieces-div" hidden></div><div class="pieces" id="pieces"></div><div class="divider"></div><button class="card skill" data-skill="meteor" aria-label="유성 낙하 스킬">
-      <span class="key">Q</span><div class="sk">${ICONS.meteor}</div><div class="nm">유성 낙하</div><div class="cost">스킬</div><div class="cd" hidden></div></button>`;
+      <span class="key">Q</span><div class="sk">${ICONS.meteor}</div><div class="nm">유성 낙하</div><div class="cost">스킬</div><div class="cd" hidden></div></button><button class="card skill hero-card" data-hero="1" aria-label="영웅" hidden>
+      <span class="key">H</span><div class="sk hp"><img alt=""></div><div class="nm"></div><div class="cost"></div><div class="cd" hidden></div></button>`;
 
   const tip = $('tip');
   build.querySelectorAll('.card').forEach((card) => {
     card.addEventListener('click', () => {
       if (card.dataset.type) handlers.selectBuild(card.dataset.type);
+      else if (card.dataset.hero) handlers.heroCard();
       else handlers.meteor();
     });
     card.addEventListener('pointerenter', (e) => {
@@ -139,6 +152,10 @@ export function createHud(thumbs, handlers) {
       if (type) {
         const t = TOWERS[type], s = t.levels[0];
         tip.innerHTML = `<b>${t.name}</b>${t.desc}<div class="row" style="margin-top:8px"><span>공격력 ${s.dmg}</span><span>사거리 ${s.range}</span><span>${t.air ? '공중 가능' : '지상 전용'}</span></div>`;
+      } else if (card.dataset.hero) {
+        if (!game || !game.hero) return;
+        const H = game.hero, s = H.def;
+        tip.innerHTML = `<b>${s.name} · ${s.skill.name}</b>${H.placed ? s.skill.desc : '아직 섬에 내려놓지 않았어요. 눌러서 자리를 골라요.'}<div class="row" style="margin-top:8px"><span>Lv ${H.heroLevel} · ${'★'.repeat(H.stars)}</span><span>재사용 ${s.skillCd}초</span></div>`;
       } else {
         tip.innerHTML = `<b>유성 낙하</b>지정한 곳에 거대한 유성을 떨어뜨려 넓은 범위의 모든 적에게 큰 피해를 줘요. 재사용까지 ${METEOR.cooldown}초.`;
       }
@@ -159,8 +176,10 @@ export function createHud(thumbs, handlers) {
   });
   piecesEl.addEventListener('pointerout', () => { tip.hidden = true; });
   $('rotBtn').addEventListener('click', () => handlers.rotate());
-  const skillCard = build.querySelector('.card.skill');
+  const skillCard = build.querySelector('.card.skill:not(.hero-card)');
   const cdEl = skillCard.querySelector('.cd');
+  const heroCard = build.querySelector('.hero-card');
+  const heroCd = heroCard.querySelector('.cd');
 
   // ---- Top bar ----
   $('nextBtn').addEventListener('click', () => handlers.nextWave());
@@ -170,8 +189,17 @@ export function createHud(thumbs, handlers) {
 
   // ---- Panel ----
   $('pClose').addEventListener('click', () => handlers.deselect());
-  $('pUp').addEventListener('click', () => handlers.upgrade('a'));
-  $('pBranch').addEventListener('click', (e) => { const b = e.target.closest('[data-branch]'); if (b) handlers.upgrade(b.dataset.branch); });
+  $('pPaths').addEventListener('click', (e) => { const b = e.target.closest('[data-path]'); if (b && !b.disabled) handlers.upgrade(b.dataset.path); });
+  // Hovering an upgrade previews its numbers in the stat rows.
+  $('pPaths').addEventListener('pointerover', (e) => {
+    const b = e.target.closest('[data-path]');
+    const p = b && !b.disabled ? b.dataset.path : null;
+    if (p !== previewPath) { previewPath = p; if (selected && !selected.isHero) $('pStats').innerHTML = statRows(selected); }
+  });
+  $('pPaths').addEventListener('pointerleave', () => { if (previewPath) { previewPath = null; if (selected && !selected.isHero) $('pStats').innerHTML = statRows(selected); } });
+  $('pSkill').addEventListener('click', () => handlers.heroSkill());
+  $('pMove').addEventListener('click', () => handlers.heroMove());
+  let previewPath = null;
   $('pSell').addEventListener('click', () => handlers.sell());
   $('pPossess').addEventListener('click', () => handlers.possess());
   $('pMore').addEventListener('click', () => {
@@ -207,8 +235,8 @@ export function createHud(thumbs, handlers) {
       if (d !== shownDraft) peeking = false;
       shownDraft = d;
       if (d) {
-        $('draftTitle').textContent = d.wave < 0 ? '출발 준비' : `웨이브 ${d.wave + 1} 돌파!`;
-        $('draftSub').textContent = d.wave < 0 ? '첫 보상을 하나 고르세요' : `웨이브 보너스 +${lastBonus} 골드 · 보상을 하나 고르세요 (고르는 동안 시간이 멈춰요)`;
+        $('draftTitle').textContent = d.wave < 0 ? '출발 준비' : `라운드 ${d.wave + 1} 돌파!`;
+        $('draftSub').textContent = d.wave < 0 ? '첫 보상을 하나 고르세요' : `라운드 보너스 +${lastBonus} 골드 · 보상을 하나 고르세요 (고르는 동안 시간이 멈춰요)`;
         $('draftOpts').innerHTML = d.options.map(optionHtml).join('');
       }
     }
@@ -223,78 +251,112 @@ export function createHud(thumbs, handlers) {
   let panelKey = '';
 
   function towerTitle(t) {
-    return t.level >= MAX_LEVEL ? TOWERS[t.type].branches[t.branch || 'a'].name : TOWERS[t.type].name;
+    if (t.isHero) return t.def.name;
+    const top = Math.max(t.pa, t.pb);
+    if (top >= 3) return UPGRADES[t.type][t.pa >= t.pb ? 'a' : 'b'].tiers[top - 1].name;
+    return TOWERS[t.type].name;
   }
   function towerThumb(t) {
-    return (t.level >= MAX_LEVEL && thumbs.tower[`${t.type}:${t.branch || 'a'}`]) || thumbs.tower[t.type] || '';
+    if (t.isHero) return thumbs.hero[t.heroId] || '';
+    if (t.level >= 2) return thumbs.tower[`${t.type}:${t.branch || 'a'}${t.ultimate ? ':u' : ''}`] || thumbs.tower[t.type] || '';
+    return thumbs.tower[t.type] || '';
   }
 
   function statRows(t) {
+    const r1 = (v) => (Math.round(v * 10) / 10);
+    if (t.isHero) {
+      const s = t.def;
+      const row = (label, v) => `<div class="stat"><span>${label}</span><b>${v}</b></div>`;
+      return row('공격력', Math.round(s.dmg)) + row('사거리', r1(s.range)) + row('공격 속도', `${r1(s.rate)}/초`) + row('스킬 재사용', `${s.skillCd}초`)
+        + `<div class="stat kind skill"><span>${s.skill.name}</span><small>${s.skill.desc}</small></div>`;
+    }
     const def = TOWERS[t.type];
     const s = game.stats(t);
-    const n = t.level + 1 < MAX_LEVEL ? game.stats({ ...t, level: t.level + 1 }) : null;
+    const n = previewPath ? game.stats({ ...t, pa: t.pa + (previewPath === 'a' ? 1 : 0), pb: t.pb + (previewPath === 'b' ? 1 : 0) }) : null;
     const row = (label, cur, next, fmt = (v) => v) => `<div class="stat"><span>${label}</span><b>${fmt(cur)}${n && next != null && next !== cur ? ` <em>→ ${fmt(next)}</em>` : ''}</b></div>`;
-    const r1 = (v) => (Math.round(v * 10) / 10);
     let html = '';
     if (t.jam > 0) html += `<div class="stat jam"><span>고장</span><b>${Math.ceil(t.jam)}초 뒤 복구</b></div>`;
     html += row('공격력', Math.round(s.dmg), n && Math.round(n.dmg));
     html += row('사거리', r1(s.range), n && r1(n.range));
     html += row(def.attack === 'pulse' ? '파동 주기' : '공격 속도', r1(s.rate), n && r1(n.rate), (v) => def.attack === 'pulse' ? `${(1 / v).toFixed(1)}초` : `${v}/초`);
-    if (s.splash) html += row('폭발 범위', r1(s.splash), n && r1(n.splash));
-    if (s.slow) html += row('감속', s.slow, n?.slow, (v) => `${Math.round(v * 100)}%`);
-    if (s.chains) html += row('연쇄 횟수', s.chains, n?.chains, (v) => `${v}회`);
+    if (s.splash || n?.splash) html += row('폭발 범위', r1(s.splash), n && r1(n.splash));
+    if (s.slow || n?.slow) html += row('감속', s.slow, n?.slow, (v) => `${Math.round(v * 100)}%`);
+    if (s.chains || n?.chains) html += row('연쇄 횟수', s.chains, n?.chains, (v) => `${v}회`);
+    if (s.multi || n?.multi) html += row('동시 공격', s.multi || 1, n?.multi, (v) => `${v}발`);
+    if (s.cluster || n?.cluster) html += row('작은 폭탄', s.cluster || 0, n?.cluster, (v) => `${v}개`);
+    if (s.freeze || n?.freeze) html += row('얼리기', s.freeze || 0, n?.freeze, (v) => `${Math.round(v * 100)}%`);
+    if (s.stun || n?.stun) html += row('기절', s.stun || 0, n?.stun, (v) => `${v}초`);
     if (s.pierce) html += `<div class="stat"><span>관통</span><b>갑옷 무시</b></div>`;
-    if (s.cluster) html += `<div class="stat"><span>작은 폭탄</span><b>${s.cluster}개</b></div>`;
-    if (s.freeze) html += `<div class="stat"><span>얼리기</span><b>${Math.round(s.freeze * 100)}%</b></div>`;
-    if (s.ramp) html += `<div class="stat"><span>집중</span><b>최대 3배</b></div>`;
+    if (s.ramp) html += `<div class="stat"><span>집중</span><b>최대 ${r1(1 + s.ramp * 0.35)}배</b></div>`;
+    if (s.bossMul) html += `<div class="stat"><span>보스·정예</span><b>${s.bossMul}배 피해</b></div>`;
     html += `<div class="stat kind"><span>피해 종류</span><b>${def.kind === 'magic' ? '마법' : '물리'}${def.air ? '' : ', 지상만'}</b></div>`;
     return html;
   }
 
-  function branchHtml(t) {
-    const def = TOWERS[t.type];
-    return `<div class="p-branch-title">3단계: 갈래를 골라요</div>` + ['a', 'b'].map((k) => {
-      const b = def.branches[k];
-      const cost = game.upgradeCost(t, k);
-      return `<button class="branch" data-branch="${k}" ${game.gold < cost ? 'disabled' : ''}>
-        <img src="${thumbs.tower[`${t.type}:${k}`] || ''}" alt=""><b>${b.name}</b><small>${b.desc}</small>
-        <span class="cost"><span class="ic">${ICONS.coin}</span>${cost}</span></button>`;
+  function pathsHtml(t) {
+    return ['a', 'b'].map((p) => {
+      const U = UPGRADES[t.type][p];
+      const have = p === 'a' ? t.pa : t.pb;
+      const nx = game.nextUpgrade(t, p);
+      const pips = [0, 1, 2, 3].map((i) => `<i class="${i < have ? 'on' : ''}${i === 3 ? ' u' : ''}"></i>`).join('');
+      let body;
+      if (nx.blocked === 'max') body = `<div class="path-note done"><span class="ic">${ICONS.crown}</span>${U.tiers[3].name} 완성</div>`;
+      else if (nx.blocked === 'cross') body = `<div class="path-note"><span class="ic">${ICONS.lock}</span>다른 갈래를 3단계 넘게 올려서 여기까지예요</div>`;
+      else {
+        const cost = game.upgradeCost(t, p);
+        body = `<button class="path-buy ${nx.n === 4 ? 'ult' : ''}" data-path="${p}" ${game.gold < cost ? 'disabled' : ''}>
+          <span class="tn"><small class="tier">${nx.n}단계${nx.n === 4 ? ' · 궁극' : ''}</small><b>${nx.tier.name}</b><small>${nx.tier.desc}</small></span>
+          <span class="cost"><span class="ic">${ICONS.coin}</span>${cost}</span></button>`;
+      }
+      return `<div class="path path-${p}"><div class="path-head"><span class="pn">${U.name}</span><span class="pips">${pips}</span></div>${body}</div>`;
     }).join('');
   }
 
   function renderPanel() {
     const t = selected;
     if (!t || !game) { $('panel').hidden = true; panelKey = ''; return; }
-    const branchStep = game.needsBranch(t);
-    const upCost = game.upgradeCost(t, 'a');
-    const upCostB = branchStep ? game.upgradeCost(t, 'b') : 0;
+    const hero = !!t.isHero;
+    const ca = hero ? 0 : game.upgradeCost(t, 'a'), cb = hero ? 0 : game.upgradeCost(t, 'b');
     const pcd = game.possessed ? -1 : Math.ceil(game.possessCd);
-    const key = `${t.id}:${t.level}:${t.mode}:${upCost != null && game.gold >= upCost}:${game.gold >= upCostB}:${Math.floor(t.dealt / 50)}:${t.kills}:${[...t.syn].join()}:${pcd}:${!!game.draft}:${Math.ceil(t.jam || 0)}:${game.event?.id}`;
+    const hs = hero ? `${Math.ceil(t.skillCd)}:${game.heroSkillReady()}:${t.moving}` : '';
+    const key = `${t.id}:${t.pa}:${t.pb}:${t.mode}:${ca != null && game.gold >= ca}:${cb != null && game.gold >= cb}:${Math.floor(t.dealt / 50)}:${t.kills}:${[...t.syn].join()}:${pcd}:${!!game.draft}:${Math.ceil(t.jam || 0)}:${game.event?.id}:${hs}`;
     if (key === panelKey) return;
     panelKey = key;
-    const def = TOWERS[t.type];
+    const def = hero ? null : TOWERS[t.type];
     $('panel').hidden = false;
+    $('panel').classList.toggle('is-hero', hero);
     $('pImg').src = towerThumb(t);
     $('pName').textContent = towerTitle(t);
-    $('pLevel').innerHTML = [0, 1, 2].map((i) => `<span class="ic ${i <= t.level ? 'on' : ''}">${ICONS.star}</span>`).join('') + `<span style="margin-left:6px">${t.level + 1}단계${t.level >= MAX_LEVEL ? ` · ${def.name}` : ''}</span>`;
+    if (hero) {
+      const R = RARITY[t.def.rarity];
+      $('pLevel').innerHTML = `<span class="rar" style="--rc:${R.color}">${R.name}</span><span class="hstars">${'★'.repeat(t.stars)}</span><span style="margin-left:6px">Lv ${t.heroLevel} · ${t.def.title}</span>`;
+    } else {
+      const top = Math.max(t.pa, t.pb);
+      $('pLevel').innerHTML = `<span class="tier-tag ${t.ultimate ? 'u' : ''}">${t.pa}-${t.pb}</span><span style="margin-left:6px">${top >= 3 ? def.name : `${t.pa + t.pb}번 강화`}</span>`;
+    }
     $('pStats').innerHTML = statRows(t);
     $('pSyn').innerHTML = [...t.syn].map((id) => `<span class="syn syn-${id}" title="${SYNERGIES[id].desc}"><b>${SYNERGIES[id].name}</b><small>${SYNERGIES[id].desc}</small></span>`).join('');
     $('pSyn').hidden = t.syn.size === 0;
+    $('pPossess').hidden = hero;
+    $('pPaths').hidden = hero;
+    $('pHero').hidden = !hero;
+    $('pModeWrap').hidden = hero || def.attack === 'pulse';
+    $('pSell').hidden = hero;
+    $('pRecord').textContent = `처치 ${t.kills} · 준 피해 ${Math.round(t.dealt).toLocaleString('ko-KR')}`;
+    if (hero) {
+      const sk = $('pSkill');
+      if (t.moving) { sk.innerHTML = '이동 중…'; sk.disabled = true; }
+      else if (t.skillCd > 0) { sk.innerHTML = `${t.def.skill.name} ${Math.ceil(t.skillCd)}초`; sk.disabled = true; }
+      else { sk.innerHTML = `${t.def.skill.name} <kbd>H</kbd>`; sk.disabled = !game.heroSkillReady(); }
+      return;
+    }
     const pz = $('pPossess');
     if (game.possessed) { pz.innerHTML = '조종 중'; pz.disabled = true; }
     else if (game.possessCd > 0) { pz.innerHTML = `탑승 준비 중 ${pcd}초`; pz.disabled = true; }
     else { pz.innerHTML = `<span class="ic">${ICONS.pilot}</span>탑승하기 <kbd>T</kbd>`; pz.disabled = !!game.draft; }
-    $('pModeWrap').hidden = def.attack === 'pulse';
     $('pMode').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mode === t.mode));
-    $('pRecord').textContent = `처치 ${t.kills} · 준 피해 ${Math.round(t.dealt).toLocaleString('ko-KR')}`;
-    $('pBranch').hidden = !branchStep;
-    if (branchStep) $('pBranch').innerHTML = branchHtml(t);
-    const up = $('pUp');
-    up.hidden = branchStep;
-    if (upCost == null) { up.innerHTML = '최고 단계'; up.disabled = true; }
-    else { up.innerHTML = `업그레이드 <span class="ic">${ICONS.coin}</span>${upCost}`; up.disabled = game.gold < upCost; }
+    $('pPaths').innerHTML = pathsHtml(t);
     $('pSell').innerHTML = `판매 +${game.sellValue(t)}`;
-    $('pSell').parentElement.style.gridTemplateColumns = branchStep ? '1fr' : '';
   }
 
   // ---- Toast and hint ----
@@ -338,13 +400,17 @@ export function createHud(thumbs, handlers) {
         if (ev.event) {
           const E = EVENTS[ev.event.id];
           toast(`${E.name}<small>${E.desc}</small>`, 'event', 3000);
-        } else if (ev.boss) toast(`웨이브 ${n}<small>보스가 다가옵니다!</small>`, 'boss', 2000);
-        else toast(`웨이브 ${n}${ev.bonus ? `<small>빠른 호출 보너스 +${ev.bonus} 골드</small>` : ''}`);
+        } else if (ev.boss) toast(`라운드 ${n}<small>${n === game.totalWaves ? '마지막 라운드! 보스가 다가옵니다' : '보스가 다가옵니다!'}</small>`, 'boss', 2200);
+        else toast(`라운드 ${n}${ev.bonus ? `<small>빠른 호출 보너스 +${ev.bonus} 골드</small>` : ''}`);
       } else if (ev.t === 'waveClear') {
         lastBonus = ev.bonus;
         bump('gold');
       } else if (ev.t === 'leak') bump('lives', 'hurt');
-      else if (ev.t === 'summon') toast('그림자 왕이 부하를 불러냈다!', 'boss', 1800);
+      else if (ev.t === 'summon') toast(`${josa(ev.enemy?.def?.name || '보스', '이', '가')} 부하를 불러냈다!`, 'boss', 1800);
+      else if (ev.t === 'enrage') toast(`${josa(ev.enemy.def.name, '이', '가')} 분노했다!<small>더 빨라졌어요</small>`, 'boss', 1800);
+      else if (ev.t === 'stomp') bump('lives', 'hurt');
+      else if (ev.t === 'heroNoTarget') toast('스킬을 쓸 적이 없어요', '', 1000);
+      else if (ev.t === 'heroPlace') toast(`${ev.hero.def.name} 등장!<small>${ev.hero.def.skill.name}: H</small>`, 'bless', 1800);
       else if (ev.t === 'sell') soldDealt.push({ type: ev.tower.type, dealt: ev.tower.dealt, kills: ev.tower.kills });
       else if (ev.t === 'chosen' && ev.option) {
         if (ev.option.kind === 'card') toast(`${CARDS[ev.option.id].name}<small>${CARDS[ev.option.id].desc}</small>`, 'bless', 2400);
@@ -359,6 +425,29 @@ export function createHud(thumbs, handlers) {
     setText('gold', String(game.gold));
     setText('waveNo', String(Math.max(0, game.waveIndex + 1)));
     setText('waveMax', game.totalWaves === Infinity ? '∞' : String(game.totalWaves));
+    setText('stageTag', game.mode === 'stage' ? `스테이지 ${game.stage}` : MODES[game.mode].name);
+
+    const H = game.hero;
+    heroCard.hidden = !H;
+    if (H) {
+      const hk = `${H.heroId}:${H.placed}`;
+      if (cache.heroCard !== hk) {
+        cache.heroCard = hk;
+        heroCard.querySelector('img').src = thumbs.hero[H.heroId] || '';
+        heroCard.querySelector('.nm').textContent = H.def.name;
+        heroCard.querySelector('.cost').textContent = H.placed ? H.def.skill.name : '배치하기';
+        heroCard.classList.toggle('unplaced', !H.placed);
+      }
+      const hcd = H.placed ? H.skillCd : 0;
+      heroCd.hidden = hcd <= 0;
+      if (hcd > 0) {
+        heroCd.style.setProperty('--p', `${(hcd / H.def.skillCd) * 100}%`);
+        const t = String(Math.ceil(hcd));
+        if (heroCd.textContent !== t) heroCd.textContent = t;
+      }
+      heroCard.classList.toggle('ready', H.placed && game.heroSkillReady());
+      heroCard.classList.toggle('sel', placing === 'hero');
+    }
 
     const evId = game.event ? game.event.id : '';
     if (cache.ev !== evId) {
@@ -382,11 +471,11 @@ export function createHud(thumbs, handlers) {
 
     const nb = $('nextBtn');
     let label, can = game.canCallWave();
-    if (game.waveIndex < 0) label = '웨이브 시작';
-    else if (game.waveIndex + 1 >= game.totalWaves) { label = '마지막 웨이브'; can = false; }
+    if (game.waveIndex < 0) label = '라운드 시작';
+    else if (game.waveIndex + 1 >= game.totalWaves) { label = '마지막 라운드'; can = false; }
     else if (!can) label = '진행 중…';
-    else if (game.countdown != null) label = `다음 웨이브 ${Math.ceil(game.countdown)}초 · +${Math.round(game.countdown * 1.5)}`;
-    else label = '다음 웨이브 · +10';
+    else if (game.countdown != null) label = `다음 라운드 ${Math.ceil(game.countdown)}초 · +${Math.round(game.countdown * 1.5)}`;
+    else label = '다음 라운드 · +10';
     setText('nextText', label);
     nb.disabled = !can;
     nb.classList.toggle('pulse', game.waveIndex < 0 && game.towers.length > 0);
@@ -444,12 +533,13 @@ export function createHud(thumbs, handlers) {
   // ---- Tutorial coach ----
   // Each step points at part of the screen and moves on by itself once the player has done it.
   const COACH = [
-    { text: '웨이브 사이마다 <b>보상</b>을 하나 골라요. <b>땅 조각</b>은 섬을 넓히고, <b>축복</b>은 이번 판 내내 힘이 돼요.', at: () => $('draftOpts'), side: 'above', done: (g) => !g.draft },
+    { text: '라운드 사이마다 <b>보상</b>을 하나 골라요. <b>땅 조각</b>은 섬을 넓히고, <b>축복</b>은 이번 판 내내 힘이 돼요.', at: () => $('draftOpts'), side: 'above', done: (g) => !g.draft },
+    { text: '먼저 <b>영웅</b>을 섬에 내려놓아요. 길 옆 빈 땅을 누르세요. 영웅은 스스로 싸우고, <b>H</b>로 스킬을 써요.', at: () => $('build'), side: 'above', skip: (g) => !g.hero, done: (g) => !g.hero || g.hero.placed },
     { text: '받은 <b>땅 조각</b>을 아래에서 눌러 섬 가장자리에 붙여 보세요. 길이 길어질수록 포탑이 때릴 시간이 늘어요.', at: () => $('build'), side: 'above', skip: (g) => !g.pieces.length, done: (g) => !g.pieces.length },
     { text: '<b>포탑</b>을 골라 길 옆 빈 땅에 세워요. 길 위에 세우면 적이 <b>돌아가요</b>.', at: () => $('build'), side: 'above', skip: (g) => g.towers.length > 0, done: (g) => g.towers.length > 0 },
-    { text: '준비되면 <b>웨이브 시작</b>! 다음부터는 일찍 부를수록 보너스 골드를 받아요.', at: () => $('nextBtn'), side: 'below', done: (g) => g.waveIndex >= 0 },
-    { text: '세운 포탑을 누르면 <b>업그레이드</b>하거나, <b>탑승하기</b>로 올라타 직접 쏠 수 있어요.', at: () => $('build'), side: 'above', done: (g) => !!selected || !!g.possessed },
-    { text: '3단계에서는 <b>두 갈래</b> 중 하나를 골라요. 마음에 드는 쪽으로 키워 보세요. 행운을 빌어요!', at: () => $('panel'), side: 'below', skip: () => !selected, done: () => false, last: true },
+    { text: '준비되면 <b>라운드 시작</b>! 다음부터는 일찍 부를수록 보너스 골드를 받아요.', at: () => $('nextBtn'), side: 'below', done: (g) => g.waveIndex >= 0 },
+    { text: '세운 포탑을 누르면 <b>두 갈래</b> 중 하나로 강화하거나, <b>탑승하기</b>로 올라타 직접 쏠 수 있어요.', at: () => $('build'), side: 'above', done: (g) => !!selected || !!g.possessed },
+    { text: '갈래마다 <b>4단계</b>까지 있어요. 한쪽을 3단계 넘게 올리면 다른 쪽은 2단계까지만 돼요. 4단계는 <b>궁극기</b>예요. 행운을 빌어요!', at: () => $('panel'), side: 'below', skip: () => !selected || selected.isHero, done: () => false, last: true },
   ];
   let coachOn = false, coachStep = 0, coachEl = $('coach');
   $('coachNext').addEventListener('click', () => { handlers.click(); advanceCoach(true); });
@@ -489,80 +579,293 @@ export function createHud(thumbs, handlers) {
   }
 
   // ---- Main menu ----
-  let menuSel = { mode: 'campaign', map: 'meadow', diff: 'normal' };
+  let menuSel = { mode: 'stage', stage: 1, map: 'meadow', region: null };
   try { menuSel = { ...menuSel, ...JSON.parse(localStorage.getItem('skyisle-menu') || '{}') }; } catch { /* ignore */ }
-  if (!MAPS[menuSel.map] || !progress.mapUnlocked(MAPS[menuSel.map])) menuSel.map = 'meadow';
-  if (!MODES[menuSel.mode]) menuSel.mode = 'campaign';
+  if (!MODES[menuSel.mode]) menuSel.mode = 'stage';
   const saveMenu = () => { try { localStorage.setItem('skyisle-menu', JSON.stringify(menuSel)); } catch { /* ignore */ } };
   let dailyInfo = null;
+  // Start on the furthest open stage the first time, and after each clear.
+  function latestStage() {
+    let n = 1;
+    while (n < STAGE_COUNT && progress.stageOpen(n + 1)) n++;
+    return n;
+  }
+  function fixSelection() {
+    if (!progress.stageOpen(menuSel.stage)) menuSel.stage = latestStage();
+    if (menuSel.mode === 'endless' && !progress.endlessOpen()) menuSel.mode = 'stage';
+    if (menuSel.mode === 'daily' && !progress.dailyOpen()) menuSel.mode = 'stage';
+    if (!endlessMaps().includes(menuSel.map)) menuSel.map = endlessMaps()[0] || 'meadow';
+  }
+  function endlessMaps() { return STAGES.filter((st) => progress.stageCleared(st.n)).map((st) => st.map); }
+  function modeLock(id) {
+    if (id === 'endless' && !progress.endlessOpen()) return '스테이지 4를 깨면 열려요';
+    if (id === 'daily' && !progress.dailyOpen()) return '스테이지 2를 깨면 열려요';
+    return null;
+  }
+  function selectedMap() { return menuSel.mode === 'daily' ? dailyMap() : menuSel.mode === 'stage' ? stageOf(menuSel.stage).map : menuSel.map; }
 
-  $('modeTabs').innerHTML = Object.entries(MODES).map(([id, m]) => `<button role="tab" data-mode="${id}">${m.name}</button>`).join('');
+  $('modeTabs').innerHTML = Object.entries(MODES).map(([id, m]) => `<button role="tab" data-mode="${id}">${m.name}<span class="ic lk">${ICONS.lock}</span></button>`).join('');
   $('modeTabs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-mode]');
     if (!b) return;
+    const lock = modeLock(b.dataset.mode);
+    if (lock) { handlers.click(); toast(`${MODES[b.dataset.mode].name}<small>${lock}</small>`, '', 1600); return; }
     menuSel.mode = b.dataset.mode; saveMenu(); handlers.click(); renderMenu();
-    handlers.preview(menuSel.mode === 'daily' ? dailyMap() : menuSel.map);
+    handlers.preview(selectedMap(), regionOfMap());
+  });
+  $('regionTabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-region]');
+    if (!b) return;
+    menuSel.region = b.dataset.region; handlers.click(); renderMenu();
+  });
+  $('stageRow').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-stage]');
+    if (!b) return;
+    const n = +b.dataset.stage;
+    if (!progress.stageOpen(n)) { handlers.click(); toast(`스테이지 ${n}<small>스테이지 ${n - 1}을 깨면 열려요</small>`, '', 1500); return; }
+    menuSel.stage = n; saveMenu(); handlers.click(); renderMenu();
+    handlers.preview(selectedMap(), regionOfMap());
   });
   $('mapList').addEventListener('click', (e) => {
     const b = e.target.closest('[data-map]');
     if (!b || b.disabled) return;
     menuSel.map = b.dataset.map; saveMenu(); handlers.click(); renderMenu();
-    handlers.preview(menuSel.map);
+    handlers.preview(menuSel.map, regionOfMap());
   });
-  $('diff').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    menuSel.diff = b.dataset.d; saveMenu(); handlers.click(); renderMenu();
-  });
-  $('startBtn').addEventListener('click', () => handlers.start({ ...menuSel, map: menuSel.mode === 'daily' ? dailyMap() : menuSel.map }));
+  $('startBtn').addEventListener('click', () => handlers.start(menuSelection()));
+  $('heroSlot').addEventListener('click', () => openSheet('heroes'));
+  function menuSelection() { return { mode: menuSel.mode, stage: menuSel.stage, map: selectedMap() }; }
+  function regionOfMap() {
+    const m = selectedMap();
+    const st = STAGES.find((x) => x.map === m);
+    return st ? st.region : 'grass';
+  }
 
   function dailyMap() { return dailyInfo ? dailyInfo.map : 'meadow'; }
-  function recordText(mode, map, diff) {
-    const b = progress.best(mode, map, diff);
-    if (!b) return '기록 없음';
-    if (mode === 'campaign' && b.stars) return '★'.repeat(b.stars) + '☆'.repeat(3 - b.stars);
-    return `최고 ${b.wave}웨이브`;
+  const starRow = (n, max = 3) => Array.from({ length: max }, (_, i) => `<i class="${i < n ? 'on' : ''}">${ICONS.star}</i>`).join('');
+  const enemyChip = (type, cls = '') => `<span class="echip ${cls}" title="${ENEMIES[type].name}${ENEMIES[type].desc ? ' · ' + ENEMIES[type].desc : ''}"><img src="${thumbs.enemy[type] || ''}" alt="${ENEMIES[type].name}"></span>`;
+
+  function renderStageInfo() {
+    const st = stageOf(menuSel.stage);
+    const stars = progress.stageStars(st.n), cleared = progress.stageCleared(st.n);
+    const r = stageReward(st.n, 3, !cleared, 0);
+    const bosses = [...new Set([...(st.mid ? [st.mid] : []), ...st.boss])];
+    $('stageInfo').innerHTML = `<div class="si-head" style="--rc:${REGIONS[st.region].color}">
+        <div class="si-map">${mapSvg(st.map)}</div>
+        <div class="si-title"><small>스테이지 ${st.n} · ${REGIONS[st.region].name}</small><b>${MAPS[st.map].name}</b>
+          <span class="si-meta">라운드 ${st.rounds} · 생명 ${st.lives} · 골드 ${st.gold}</span></div>
+        <div class="si-stars">${starRow(stars)}</div></div>
+      <div class="si-row"><span class="lbl">나오는 적</span><span class="chips">${st.pool.map((t) => enemyChip(t, t === st.fresh && !cleared ? 'new' : '')).join('')}</span></div>
+      <div class="si-row"><span class="lbl">보스</span><span class="chips">${bosses.map((t) => enemyChip(t, 'boss')).join('')}</span>
+        ${st.elite > 0 ? `<span class="elite-tag" title="왕관을 쓴 정예 적이 섞여 나와요">정예 ${Math.round(st.elite * 100)}%</span>` : ''}</div>
+      <div class="si-row reward"><span class="lbl">${cleared ? '다시 깨면' : '첫 클리어'}</span>
+        <span class="rw"><span class="ic coin">${ICONS.coin}</span>${r.coins}</span>${r.gems ? `<span class="rw"><span class="ic gem">${ICONS.gem}</span>${r.gems}</span>` : ''}<span class="rw dim">별 하나당 보석 +20</span></div>`;
   }
 
   function renderMenu() {
+    fixSelection();
     const { mode } = menuSel;
-    $('modeTabs').querySelectorAll('button').forEach((b) => { const on = b.dataset.mode === mode; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+    $('modeTabs').querySelectorAll('button').forEach((b) => {
+      const on = b.dataset.mode === mode;
+      b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on));
+      b.classList.toggle('locked', !!modeLock(b.dataset.mode));
+    });
     $('modeDesc').textContent = MODES[mode].desc;
-    const daily = mode === 'daily';
-    $('mapLabel').textContent = daily ? '오늘의 섬' : '섬 고르기';
-    $('diffLabel').hidden = daily;
-    $('diff').hidden = daily;
-    const list = $('mapList');
-    list.classList.toggle('daily', daily);
-    if (daily) {
+    $('stagePick').hidden = mode !== 'stage';
+    $('mapList').hidden = mode === 'stage';
+    if (mode === 'stage') {
+      const region = menuSel.region || stageOf(menuSel.stage).region;
+      menuSel.region = region;
+      $('regionTabs').innerHTML = Object.entries(REGIONS).map(([id, R]) => {
+        const list = STAGES.filter((st) => st.region === id);
+        const open = progress.stageOpen(list[0].n);
+        const got = list.reduce((a, st) => a + progress.stageStars(st.n), 0);
+        return `<button role="tab" data-region="${id}" class="${id === region ? 'on' : ''} ${open ? '' : 'locked'}" style="--rc:${R.color}" aria-selected="${id === region}">
+          <b>${R.name}</b><small>${open ? `★ ${got}/${list.length * 3}` : '잠김'}</small></button>`;
+      }).join('');
+      $('stageRow').innerHTML = STAGES.filter((st) => st.region === region).map((st) => {
+        const open = progress.stageOpen(st.n), on = st.n === menuSel.stage;
+        return `<button class="stage-node ${on ? 'on' : ''} ${open ? '' : 'locked'} ${progress.stageCleared(st.n) ? 'clear' : ''}" data-stage="${st.n}" aria-pressed="${on}" aria-label="스테이지 ${st.n}${open ? '' : ' 잠김'}" style="--rc:${REGIONS[st.region].color}">
+          <span class="num">${open ? st.n : ICONS.lock}</span><span class="st">${starRow(progress.stageStars(st.n))}</span><small>${st.rounds}라운드</small></button>`;
+      }).join('');
+      renderStageInfo();
+      $('startBtn').textContent = progress.stageCleared(menuSel.stage) ? '다시 도전' : '출격하기';
+    } else if (mode === 'daily') {
       const d = dailyInfo;
       const best = progress.todayBest();
       const card = d && CARDS[d.card];
-      list.innerHTML = `<div class="daily-card">${mapSvg(d.map)}<div><b>${MAPS[d.map].name}</b>
-        <p>보통 난이도 · 웨이브 사건이 더 자주 일어나요${card ? `<br>시작 축복: ${card.name}` : ''}</p>
+      $('mapList').className = 'maps daily';
+      $('mapList').innerHTML = `<div class="daily-card">${mapSvg(d.map)}<div><b>${MAPS[d.map].name}</b>
+        <p>라운드 15 · 라운드 사건이 더 자주 일어나요${card ? `<br>시작 축복: ${card.name}` : ''}<br>처음 막아 내면 보석 80</p>
         <div class="best">${best ? `오늘 최고 ${best.toLocaleString('ko-KR')}점` : '아직 도전하지 않았어요'}</div></div></div>`;
+      $('startBtn').textContent = '도전하기';
     } else {
-      list.innerHTML = MAP_ORDER.map((id) => {
-        const m = MAPS[id];
-        const open = progress.mapUnlocked(m);
-        const need = !open && ACHIEVEMENTS.find((a) => a.id === m.unlock);
-        return `<button class="map ${id === menuSel.map ? 'on' : ''} ${open ? '' : 'locked'}" data-map="${id}" ${open ? '' : 'disabled'} aria-pressed="${id === menuSel.map}"
-          title="${open ? m.desc : `업적 「${need.name}」: ${need.desc}`}">${mapSvg(id)}${open ? '' : `<span class="lock">${ICONS.lock}</span>`}
-          <b>${m.name}</b><small>${open ? m.desc : `잠김: ${need.desc}`}</small></button>`;
-      }).join('');
-      $('diff').innerHTML = Object.entries(DIFFICULTIES).map(([id, d]) => `<button data-d="${id}" class="${id === menuSel.diff ? 'on' : ''}" aria-pressed="${id === menuSel.diff}">${d.label}<small>생명 ${d.lives} · 골드 ${d.gold}</small><span class="st">${recordText(mode, menuSel.map, id)}</span></button>`).join('');
+      $('mapList').className = 'maps';
+      $('mapList').innerHTML = endlessMaps().map((id) => {
+        const b = progress.best('endless', id);
+        return `<button class="map ${id === menuSel.map ? 'on' : ''}" data-map="${id}" aria-pressed="${id === menuSel.map}" title="${MAPS[id].desc}">${mapSvg(id)}
+          <b>${MAPS[id].name}</b><small>${b ? `최고 ${b.wave}라운드` : '기록 없음'}</small></button>`;
+      }).join('') + `<p class="map-note">깬 스테이지의 섬이 여기 하나씩 늘어나요</p>`;
+      $('startBtn').textContent = '출격하기';
     }
+    renderHeroSlot();
+    renderWallet();
     const done = ACHIEVEMENTS.filter((a) => progress.has(a.id)).length;
     $('achCount').textContent = `${done}/${ACHIEVEMENTS.length}`;
+    $('summonDot').hidden = progress.state.gems < SUMMON.one;
+  }
+  function renderWallet() {
+    $('wCoins').textContent = progress.state.coins.toLocaleString('ko-KR');
+    $('wGems').textContent = progress.state.gems.toLocaleString('ko-KR');
+  }
+  function renderHeroSlot() {
+    const h = progress.selectedHero(), H = HEROES[h.id], R = RARITY[H.rarity];
+    $('heroSlot').style.setProperty('--rc', R.color);
+    $('heroSlot').innerHTML = `<img src="${thumbs.hero[h.id] || ''}" alt=""><span class="hs-txt"><small>${R.name} · Lv ${h.level}</small><b>${H.name}</b><span class="hstars">${'★'.repeat(h.stars)}</span></span>`;
+  }
+
+  // ---- Hero roster ----
+  let heroFocus = null;
+  function heroCardHtml(id) {
+    const H = HEROES[id], R = RARITY[H.rarity], own = progress.owned(id);
+    const sel = progress.selectedHero().id === id;
+    return `<button class="hcard ${own ? '' : 'missing'} ${id === heroFocus ? 'on' : ''}" data-hero="${id}" style="--rc:${R.color}" aria-pressed="${id === heroFocus}">
+      <span class="hc-art"><img src="${thumbs.hero[id] || ''}" alt="">${sel ? '<span class="hc-sel">출전</span>' : ''}</span>
+      <span class="hc-rar">${R.name}</span><b>${H.name}</b>
+      <small>${own ? `Lv ${own.level} · ${'★'.repeat(own.stars)}` : '미보유'}</small></button>`;
+  }
+  function heroDetailHtml(id) {
+    const H = HEROES[id], R = RARITY[H.rarity], own = progress.owned(id);
+    const lv = own ? own.level : 1, st = own ? own.stars : 1;
+    const s = heroStats(id, lv, st);
+    const nl = own && lv < HERO_MAX ? heroStats(id, lv + 1, st) : null;
+    const ns = own && st < MAX_STARS ? heroStats(id, lv, st + 1) : null;
+    const r1 = (v) => Math.round(v * 10) / 10;
+    const delta = (a, b) => (b != null && b !== a ? ` <em>→ ${b}</em>` : '');
+    const lc = own && lv < HERO_MAX ? levelCost(lv) : null;
+    const sc = own && st < MAX_STARS ? STAR_COST[st] : null;
+    const sel = progress.selectedHero().id === id;
+    return `<div class="hd" style="--rc:${R.color}">
+      <div class="hd-art"><img src="${thumbs.hero[id] || ''}" alt=""><span class="hd-rar">${R.name}</span></div>
+      <div class="hd-main">
+        <div class="hd-name"><b>${H.name}</b><small>${H.title}</small></div>
+        <div class="hd-stars">${Array.from({ length: MAX_STARS }, (_, i) => `<i class="${i < st ? 'on' : ''}">${ICONS.star}</i>`).join('')}<span>Lv ${lv}/${HERO_MAX}</span><span class="pow">전투력 ${heroPower(id, lv, st).toLocaleString('ko-KR')}</span></div>
+        <p class="hd-desc">${H.desc}</p>
+        <div class="hd-stats">
+          <div><span>공격력</span><b>${Math.round(s.dmg)}${delta(Math.round(s.dmg), nl && Math.round(nl.dmg))}</b></div>
+          <div><span>사거리</span><b>${r1(s.range)}</b></div>
+          <div><span>공격 속도</span><b>${r1(s.rate)}/초</b></div>
+          <div><span>공격</span><b>${H.air ? '지상·공중' : '지상만'}, ${H.kind === 'magic' ? '마법' : '물리'}</b></div>
+        </div>
+        <div class="hd-skill"><span class="ic">${ICONS.spark}</span><div><b>${H.skill.name}</b> <small>재사용 ${s.skillCd}초${delta(s.skillCd, ns && ns.skillCd)}</small><p>${H.skill.desc}</p></div></div>
+      </div>
+      <div class="hd-actions">
+        ${own ? `<button class="btn primary" data-act="level" ${lc == null || progress.state.coins < lc ? 'disabled' : ''}>${lc == null ? '최고 레벨' : `레벨 업 <span class="ic">${ICONS.coin}</span>${lc.toLocaleString('ko-KR')}`}</button>
+          <button class="btn" data-act="star" ${sc == null || own.shards < sc ? 'disabled' : ''}>${sc == null ? '별 최대' : `별 올리기 <small>조각 ${own.shards}/${sc}</small>`}</button>
+          <button class="btn ${sel ? 'on' : 'blue'}" data-act="pick" ${sel ? 'disabled' : ''}>${sel ? '출전 중' : '출전시키기'}</button>`
+    : `<p class="hd-missing">아직 만나지 못한 영웅이에요. <b>소환</b>에서 만날 수 있어요.</p><button class="btn primary" data-act="summon"><span class="ic">${ICONS.gem}</span>소환하러 가기</button>`}
+      </div></div>`;
+  }
+  function renderHeroes() {
+    if (!heroFocus) heroFocus = progress.selectedHero().id;
+    const body = $('sheetBody');
+    body.innerHTML = `<div class="sheet-wallet">${walletHtml()}</div><div id="heroDetail">${heroDetailHtml(heroFocus)}</div>
+      <div class="hgrid">${HERO_ORDER.map(heroCardHtml).join('')}</div>`;
+  }
+  function walletHtml() {
+    return `<span class="pill coins"><span class="ic">${ICONS.coin}</span><b>${progress.state.coins.toLocaleString('ko-KR')}</b></span><span class="pill gems"><span class="ic">${ICONS.gem}</span><b>${progress.state.gems.toLocaleString('ko-KR')}</b></span>`;
+  }
+  function heroAction(act) {
+    const own = progress.owned(heroFocus);
+    if (act === 'summon') { openSheet('summon'); return; }
+    if (!own) return;
+    if (act === 'level') {
+      const c = levelCost(own.level);
+      if (own.level >= HERO_MAX || !progress.spend('coins', c)) { handlers.error(); return; }
+      own.level++; progress.save(); handlers.levelUp();
+      flashEarned(progress.checkNow());
+    } else if (act === 'star') {
+      const c = STAR_COST[own.stars];
+      if (own.stars >= MAX_STARS || own.shards < c) { handlers.error(); return; }
+      own.shards -= c; own.stars++; progress.save(); handlers.levelUp();
+      toast(`${HEROES[heroFocus].name} 별 ${own.stars}개!<small>모든 능력이 강해지고 스킬이 더 자주 돌아와요</small>`, 'bless', 1800);
+    } else if (act === 'pick') {
+      progress.selectHero(heroFocus); handlers.click();
+    }
+    renderHeroes();
+    const d = $('heroDetail').firstElementChild;
+    if (d && (act === 'level' || act === 'star')) { d.classList.remove('pop'); void d.offsetWidth; d.classList.add('pop'); }
+  }
+  function flashEarned(list) {
+    for (const a of list) toast(`새 업적 「${a.name}」<small>보석 +${a.gems}</small>`, 'bless', 2200);
+  }
+
+  // ---- Summon ----
+  let lastPull = null;
+  function renderSummon() {
+    const st = progress.state;
+    const left = SUMMON.pity - st.pity;
+    const body = $('sheetBody');
+    body.innerHTML = `<div class="sheet-wallet">${walletHtml()}</div>
+      <div class="banner">
+        <div class="banner-art">${['sera', 'orin', 'kai', 'bora'].map((id) => `<img src="${thumbs.hero[id] || ''}" alt="">`).join('')}</div>
+        <div class="banner-txt"><b>하늘의 부름</b><p>여덟 영웅 중 하나가 내려와요. 이미 있는 영웅이 나오면 <b>조각 10개</b>로 바뀌고, 조각을 모아 별을 올려요.</p>
+          <div class="rates">${RARITY_ORDER.slice().reverse().map((r) => `<span style="--rc:${RARITY[r].color}"><i></i>${RARITY[r].name} ${Math.round(RARITY[r].rate * 100)}%</span>`).join('')}</div>
+          <div class="pity"><span style="width:${(st.pity / SUMMON.pity) * 100}%"></span><small>전설 확정까지 <b>${left}</b>번</small></div></div>
+      </div>
+      <div class="pull-btns">
+        <button class="btn primary big" data-pull="1" ${st.gems < SUMMON.one ? 'disabled' : ''}>1번 소환 <span class="cost"><span class="ic">${ICONS.gem}</span>${SUMMON.one}</span></button>
+        <button class="btn blue big" data-pull="10" ${st.gems < SUMMON.ten ? 'disabled' : ''}>10번 소환 <span class="cost"><span class="ic">${ICONS.gem}</span>${SUMMON.ten}</span><small class="save">10% 할인</small></button>
+      </div>
+      <div class="pull-res" id="pullRes">${lastPull ? pullHtml(lastPull) : '<p class="pull-hint">보석은 스테이지 첫 클리어, 별, 업적, 오늘의 도전에서 얻어요.</p>'}</div>`;
+  }
+  function pullHtml(list) {
+    return `<div class="pulls ${list.length > 1 ? 'ten' : ''}">${list.map((r, i) => {
+      const H = HEROES[r.id], R = RARITY[H.rarity];
+      return `<div class="pull r-${H.rarity}" style="--rc:${R.color};--d:${i * 90}ms"><span class="pa"><img src="${thumbs.hero[r.id] || ''}" alt=""></span>
+        <span class="pr">${R.name}</span><b>${H.name}</b><small>${r.fresh ? '<em>NEW!</em>' : `조각 +${r.shards}`}</small></div>`;
+    }).join('')}</div>`;
+  }
+  function doPull(n) {
+    const cost = n === 10 ? SUMMON.ten : SUMMON.one;
+    if (!progress.spend('gems', cost)) { handlers.error(); return; }
+    const st = progress.state;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const rar = rollRarity(Math.random, st.pity);
+      st.pity = rar === 'legendary' ? 0 : st.pity + 1;
+      st.pulls++;
+      const pool = heroesOf(rar);
+      const id = pool[Math.floor(Math.random() * pool.length)];
+      out.push({ id, ...progress.addHero(id) });
+    }
+    progress.save();
+    lastPull = out;
+    const best = Math.max(...out.map((r) => RARITY_ORDER.indexOf(HEROES[r.id].rarity)));
+    handlers.summon(RARITY_ORDER[best]);
+    renderSummon();
+    flashEarned(progress.checkNow());
+    renderWallet();
   }
 
   // ---- Sheets: settings, achievements, ranking, help ----
   const settings = loadSettings();
+  let sheetKind = null;
   function openSheet(kind) {
     handlers.click();
     const body = $('sheetBody');
     $('sheet').hidden = false;
-    if (kind === 'settings') {
+    sheetKind = kind;
+    $('sheetBox').className = `box sheet sheet-${kind}`;
+    if (kind === 'heroes') {
+      $('sheetTitle').textContent = '영웅';
+      heroFocus = null;
+      renderHeroes();
+    } else if (kind === 'summon') {
+      $('sheetTitle').textContent = '영웅 소환';
+      lastPull = null;
+      renderSummon();
+    } else if (kind === 'settings') {
       $('sheetTitle').textContent = '설정';
       body.innerHTML = '';
       body.append($('tplSettings').content.cloneNode(true));
@@ -596,7 +899,7 @@ export function createHud(thumbs, handlers) {
         const done = progress.has(a.id);
         const prog = a.goal ? `${Math.min(a.goal, progress.statValue(a)).toLocaleString('ko-KR')}/${a.goal.toLocaleString('ko-KR')}` : '';
         return `<div class="ach ${done ? 'done' : ''}"><span class="badge">${done ? ICONS.trophy : ICONS.lock}</span>
-          <div><b>${a.name}</b><small>${a.desc}</small>${a.unlocks ? `<small class="unlock">보상: ${a.unlocks}</small>` : ''}</div>
+          <div><b>${a.name}</b><small>${a.desc}</small><small class="unlock">보상: 보석 ${a.gems}${a.unlocks ? `, ${a.unlocks}` : ''}</small></div>
           <span class="prog">${done ? '달성' : prog}</span></div>`;
       }).join('')}</div>`;
     } else if (kind === 'rank') {
@@ -608,8 +911,8 @@ export function createHud(thumbs, handlers) {
         const list = (rows, unit) => rows.length
           ? `<ol class="rank">${rows.map((x, i) => `<li class="${x.me ? 'me' : ''}"><span class="n">${i + 1}</span><span class="nm"></span><span class="sc">${x.score.toLocaleString('ko-KR')}${unit}</span></li>`).join('')}</ol>`
           : '<p class="rank-empty">아직 기록이 없어요. 첫 기록의 주인공이 되어 보세요!</p>';
-        body.innerHTML = `<div class="rank-cols"><section><h4>오늘의 도전</h4>${list(r.daily, '점')}</section><section><h4>무한 모드</h4>${list(r.endless, '웨이브')}</section></div>
-          <p class="rank-note">오늘의 도전 점수는 막은 웨이브 × 100 + 남은 생명이에요. 무한 모드와 오늘의 도전 기록만 올라가요.</p>`;
+        body.innerHTML = `<div class="rank-cols"><section><h4>오늘의 도전</h4>${list(r.daily, '점')}</section><section><h4>무한 모드</h4>${list(r.endless, '라운드')}</section></div>
+          <p class="rank-note">오늘의 도전 점수는 막은 라운드 × 100 + 남은 생명이에요. 무한 모드와 오늘의 도전 기록만 올라가요.</p>`;
         // Names come from other players: set as text, never as markup.
         const cols = body.querySelectorAll('.rank');
         [r.daily, r.endless].forEach((rows, k) => {
@@ -625,7 +928,23 @@ export function createHud(thumbs, handlers) {
     }
     $('sheetClose').focus();
   }
-  function closeSheet() { $('sheet').hidden = true; }
+  function closeSheet() {
+    $('sheet').hidden = true;
+    if (!$('menu').hidden) renderMenu();
+  }
+  $('sheetBody').addEventListener('click', (e) => {
+    if (sheetKind === 'heroes') {
+      const c = e.target.closest('[data-hero]');
+      if (c) { heroFocus = c.dataset.hero; handlers.click(); renderHeroes(); return; }
+      const a = e.target.closest('[data-act]');
+      if (a && !a.disabled) heroAction(a.dataset.act);
+    } else if (sheetKind === 'summon') {
+      const b = e.target.closest('[data-pull]');
+      if (b && !b.disabled) doPull(+b.dataset.pull);
+    }
+  });
+  $('heroBtn').addEventListener('click', () => openSheet('heroes'));
+  $('summonBtn').addEventListener('click', () => openSheet('summon'));
   $('sheetClose').addEventListener('click', () => { handlers.click(); closeSheet(); });
   $('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) closeSheet(); });
   $('achBtn').addEventListener('click', () => openSheet('ach'));
@@ -638,6 +957,10 @@ export function createHud(thumbs, handlers) {
   $('restartBtn').addEventListener('click', () => handlers.restart());
   $('menuBtn').addEventListener('click', () => handlers.toMenu());
   $('againBtn').addEventListener('click', () => handlers.restart());
+  $('nextStageBtn').addEventListener('click', () => {
+    menuSel.mode = 'stage'; menuSel.stage = Math.min(STAGE_COUNT, game.stage + 1); menuSel.region = null; saveMenu();
+    handlers.start(menuSelection());
+  });
   $('endMenuBtn').addEventListener('click', () => handlers.toMenu());
 
   function show(screen) {
@@ -645,15 +968,16 @@ export function createHud(thumbs, handlers) {
     $('hud').hidden = screen === 'menu';
     if (screen === 'menu') renderMenu();
     if (screen === 'pause' && game) {
-      const bits = [MODES[game.mode].name, game.mapName];
-      if (game.mode !== 'daily') bits.push(DIFFICULTIES[game.difficulty].label);
-      bits.push(`웨이브 ${Math.max(0, game.waveIndex + 1)}${game.totalWaves === Infinity ? '' : '/' + game.totalWaves}`);
+      const bits = [game.mode === 'stage' ? `스테이지 ${game.stage}` : MODES[game.mode].name, game.mapName];
+      bits.push(`라운드 ${Math.max(0, game.waveIndex + 1)}${game.totalWaves === Infinity ? '' : '/' + game.totalWaves}`);
       $('runInfo').textContent = bits.join(' · ');
     }
     if (screen !== 'menu') closeSheet();
   }
 
-  function showEnd(g, earned = []) {
+  function showEnd(g, result = { earned: [], reward: null }) {
+    const earned = result.earned || [];
+    const reward = result.reward;
     const won = g.state === 'won';
     const stars = g.stars();
     hint('');
@@ -661,42 +985,58 @@ export function createHud(thumbs, handlers) {
     const endless = g.mode === 'endless';
     $('endBadge').className = `end-badge ${won || endless ? '' : 'lost'}`;
     $('endBadge').innerHTML = won || endless ? ICONS.trophy : ICONS.crack;
-    $('endTitle').textContent = won ? '섬을 지켜 냈어요!' : endless ? `웨이브 ${g.cleared}까지 버텼어요` : '수정이 부서졌어요';
-    if (g.mode === 'campaign' && won) $('endStars').innerHTML = [0, 1, 2].map((i) => `<span class="ic ${i < stars ? 'on' : ''}">${ICONS.star}</span>`).join('');
+    const stageName = g.mode === 'stage' ? `스테이지 ${g.stage} ` : '';
+    $('endTitle').textContent = won ? `${stageName}섬을 되찾았어요!` : endless ? `라운드 ${g.cleared}까지 버텼어요` : '수정이 부서졌어요';
+    if (g.mode === 'stage' && won) $('endStars').innerHTML = [0, 1, 2].map((i) => `<span class="ic ${i < stars ? 'on' : ''}">${ICONS.star}</span>`).join('');
     else if (g.mode === 'daily') $('endStars').innerHTML = `<div class="score-big">${g.score().toLocaleString('ko-KR')}<small>오늘의 점수</small></div>`;
-    else if (endless) $('endStars').innerHTML = `<div class="score-big">${g.cleared}<small>막은 웨이브</small></div>`;
+    else if (endless) $('endStars').innerHTML = `<div class="score-big">${g.cleared}<small>막은 라운드</small></div>`;
     else $('endStars').innerHTML = '';
     $('endStars').hidden = !$('endStars').innerHTML;
+    const nextOpen = g.mode === 'stage' && won && g.stage < STAGE_COUNT;
     $('endMsg').textContent = won
-      ? (stars === 3 ? '완벽한 방어! 수정에 흠집 하나 없어요.' : '승리! 생명을 더 지키면 별을 더 받을 수 있어요.')
+      ? (stars === 3 ? '완벽한 방어! 수정에 흠집 하나 없어요.' : '승리! 생명을 더 지키면 별을 더 받을 수 있어요.') + (nextOpen ? ` 스테이지 ${g.stage + 1}이 열렸어요.` : g.mode === 'stage' && won ? ' 모든 섬을 되찾았어요!' : '')
       : endless ? '끝없는 적을 상대로 잘 버텼어요. 다음엔 더 멀리 가 봐요.'
-        : `웨이브 ${g.waveIndex + 1}에서 무너졌어요. 포탑 조합과 위치를 바꿔 다시 도전해 보세요.`;
+        : `라운드 ${g.waveIndex + 1}에서 무너졌어요. 영웅을 키우거나 포탑 조합을 바꿔 다시 도전해 보세요.`;
     const min = Math.floor(g.time / 60), sec = Math.floor(g.time % 60);
     $('endStats').innerHTML = [
-      ['섬', g.mapName], [g.mode === 'campaign' ? '난이도' : '모드', g.mode === 'campaign' ? DIFFICULTIES[g.difficulty].label : MODES[g.mode].name],
-      ['막은 웨이브', endless ? `${g.cleared}` : `${g.cleared}/${g.totalWaves}`],
+      ['섬', g.mapName], ['모드', g.mode === 'stage' ? `스테이지 ${g.stage}` : MODES[g.mode].name],
+      ['막은 라운드', endless ? `${g.cleared}` : `${g.cleared}/${g.totalWaves}`],
       ['남은 생명', `${g.lives}/${g.maxLives}`], ['처치', g.kills.toLocaleString('ko-KR')], ['게임 시간', `${min}:${String(sec).padStart(2, '0')}`],
     ].map(([k, v]) => `<div>${k}<b>${esc(v)}</b></div>`).join('');
+    const rw = [];
+    if (reward) {
+      if (reward.coins) rw.push(`<span class="rw"><span class="ic coin">${ICONS.coin}</span>+${reward.coins.toLocaleString('ko-KR')}</span>`);
+      if (reward.gems) rw.push(`<span class="rw"><span class="ic gem">${ICONS.gem}</span>+${reward.gems.toLocaleString('ko-KR')}</span>`);
+      if (reward.newStars) rw.push(`<span class="rw star"><span class="ic">${ICONS.star}</span>새 별 ${reward.newStars}</span>`);
+      if (reward.first) rw.push('<span class="rw first">첫 클리어 보너스</span>');
+    }
+    $('endReward').hidden = !rw.length;
+    $('endReward').innerHTML = `<span class="lbl">받은 보상</span>${rw.join('')}`;
     $('endAch').hidden = !earned.length;
-    $('endAch').innerHTML = earned.map((a) => `<div><span class="ic">${ICONS.trophy}</span><span>새 업적 「${a.name}」${a.unlocks ? `<br><small>${a.unlocks} 해금!</small>` : ''}</span></div>`).join('');
+    $('endAch').innerHTML = earned.map((a) => `<div><span class="ic">${ICONS.trophy}</span><span>새 업적 「${a.name}」<br><small>보석 +${a.gems}${a.unlocks ? ` · ${a.unlocks} 해금!` : ''}</small></span></div>`).join('');
     const mods = Object.entries(g.mods);
     $('endCards').innerHTML = mods.length ? mods.map(([id, n]) => `<span>${CARDS[id].name}${n > 1 ? ` ×${n}` : ''}</span>`).join('') : '<span class="none">축복을 고르지 않았어요</span>';
 
-    // Damage by tower type, MVP on top.
+    // Damage by tower type plus the hero, MVP on top.
     const agg = {};
     for (const t of [...g.towers, ...soldDealt]) {
-      const a = agg[t.type] || (agg[t.type] = { type: t.type, dealt: 0, kills: 0, n: 0, branch: null });
+      const a = agg[t.type] || (agg[t.type] = { type: t.type, dealt: 0, kills: 0, n: 0, thumb: thumbs.tower[t.type] });
       a.dealt += t.dealt; a.kills += t.kills; a.n++;
-      if (t.level >= MAX_LEVEL) a.branch = t.branch;
+      if (t.level >= 2 && t.branch) a.thumb = thumbs.tower[`${t.type}:${t.branch}${t.ultimate ? ':u' : ''}`] || a.thumb;
     }
-    const rows = Object.values(agg).sort((a, b) => b.dealt - a.dealt);
+    const rows = Object.values(agg).map((r) => ({ ...r, name: TOWERS[r.type].name, sub: `${r.n}개 · 처치 ${r.kills}` }));
+    if (g.hero && g.hero.placed) rows.push({ name: g.hero.def.name, sub: `영웅 · 처치 ${g.hero.kills}`, dealt: g.hero.dealt, thumb: thumbs.hero[g.hero.heroId], hero: true });
+    rows.sort((a, b) => b.dealt - a.dealt);
     const top = rows[0] ? rows[0].dealt || 1 : 1;
-    $('endChart').innerHTML = rows.length ? rows.map((r, i) => `<div class="bar-row ${i === 0 ? 'mvp' : ''}">
-        <img src="${(r.branch && thumbs.tower[`${r.type}:${r.branch}`]) || thumbs.tower[r.type] || ''}" alt="">
-        <span class="nm">${TOWERS[r.type].name}${i === 0 ? '<span class="mvp-tag">MVP</span>' : ''}<br><small>${r.n}개 · 처치 ${r.kills}</small></span>
+    $('endChart').innerHTML = rows.length ? rows.map((r, i) => `<div class="bar-row ${i === 0 ? 'mvp' : ''} ${r.hero ? 'hero' : ''}">
+        <img src="${r.thumb || ''}" alt="">
+        <span class="nm">${r.name}${i === 0 ? '<span class="mvp-tag">MVP</span>' : ''}<br><small>${r.sub}</small></span>
         <span class="track"><i style="width:${Math.max(2, (r.dealt / top) * 100)}%"></i></span>
         <span class="v">${r.dealt >= 10000 ? (r.dealt / 1000).toFixed(1) + 'k' : Math.round(r.dealt).toLocaleString('ko-KR')}</span></div>`).join('')
       : '<p class="rank-empty">포탑을 세우지 않았어요</p>';
+    $('nextStageBtn').hidden = !nextOpen;
+    $('againBtn').classList.toggle('primary', !nextOpen);
+    $('againBtn').textContent = g.mode === 'stage' && won ? '다시 하기' : '다시 도전';
     show('end');
   }
 
@@ -709,7 +1049,7 @@ export function createHud(thumbs, handlers) {
       coachOn = !!opts.tutorial; coachStep = 0; coachEl.hidden = true;
     },
     setDaily(info) { dailyInfo = info; },
-    menuSelection: () => ({ ...menuSel, map: menuSel.mode === 'daily' ? dailyMap() : menuSel.map }),
+    menuSelection, regionOfMap,
     setPossess(on, help) {
       document.body.classList.toggle('possessing', on);
       $('possessUi').hidden = !on;

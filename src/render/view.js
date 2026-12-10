@@ -1,11 +1,12 @@
 // Keeps the 3D scene in step with the game simulation and turns game events into effects.
 import * as THREE from 'three';
-import { buildTower, animateTower, buildEnemy, animateEnemy, buildScaffold } from './models.js';
+import { buildTower, animateTower, buildEnemy, animateEnemy, buildScaffold, buildHero, animateHero, heroCheer } from './models.js';
 import { TOWERS, TILE } from '../game/data.js';
 import { tileToWorld } from '../game/map.js';
 
-const ENEMY_SCALE = { goblin: 1.25, wolf: 1.3, golem: 1.15, bat: 1.35, ogre: 1.45, king: 1.5, slime: 1.1, slimelet: 1.1, shaman: 1.2, healer: 1.2, saboteur: 1.2, golden: 1.25 };
-const DEATH_COLOR = { goblin: '#7fc95a', wolf: '#8a8cff', golem: '#b5aea4', bat: '#a86bff', ogre: '#ff8a5a', king: '#e06bff', slime: '#8fff6a', slimelet: '#8fff6a', shaman: '#7fe9ff', healer: '#8aff9a', saboteur: '#ff8a4a', golden: '#ffd84a' };
+const ENEMY_SCALE = { goblin: 1.25, wolf: 1.3, golem: 1.15, bat: 1.35, ogre: 1.45, king: 1.5, slime: 1.1, slimelet: 1.1, shaman: 1.2, healer: 1.2, saboteur: 1.2, golden: 1.25, titan: 1.3, overlord: 1.35 };
+const DEATH_COLOR = { goblin: '#7fc95a', wolf: '#8a8cff', golem: '#b5aea4', bat: '#a86bff', ogre: '#ff8a5a', king: '#e06bff', slime: '#8fff6a', slimelet: '#8fff6a', shaman: '#7fe9ff', healer: '#8aff9a', saboteur: '#ff8a4a', golden: '#ffd84a', titan: '#ffb35a', overlord: '#ff4a5a' };
+const TRAIT_COLOR = { armored: '#c9d3e6', swift: '#7affc8', regen: '#7aff8a', giant: '#ff9a5a' };
 const SYN_COLOR = { shatter: '#9fe2ff', iceArrow: '#bff4ff', volley: '#ffd76a', resonance: '#e9a6ff' };
 
 export function createView(ctx, island, fx, audio) {
@@ -127,9 +128,17 @@ export function createView(ctx, island, fx, audio) {
   }
 
   function setPlacement(info) {
-    // info: null | { c, r, type, valid } | { piece: true, cells, valid }
+    // info: null | { c, r, type, valid } | { piece: true, cells, valid } | { c, r, hero: true, valid }
     clearPlacement();
     if (!info) return;
+    if (info.hero) {
+      const { x, z } = tileToWorld(info.c, info.r);
+      hl.visible = true;
+      hl.position.set(x, 0.1, z);
+      hlMat.color.set(info.valid ? '#ffe27a' : '#ff5a5a');
+      if (game && game.hero) showRange(x, z, game.hero.def.range, info.valid ? '#ffe27a' : '#ff5a5a');
+      return;
+    }
     if (info.piece) {
       const m = new THREE.Matrix4();
       info.cells.forEach((p, i) => {
@@ -159,6 +168,7 @@ export function createView(ctx, island, fx, audio) {
     selected = t;
     for (const [, o] of towers) o.sel.visible = false;
     if (!t) { rangeGroup.visible = false; return; }
+    if (t.isHero) { showRange(t.x, t.z, t.def.range, '#ffe27a'); return; }
     const o = towers.get(t.id);
     if (o) o.sel.visible = true;
     showRange(t.x, t.z, game.stats(t).range, '#9fe2ff');
@@ -205,7 +215,7 @@ export function createView(ctx, island, fx, audio) {
     o.build = 0;
   }
   function addTower(t) {
-    const parts = buildTower(t.type, t.level, t.branch);
+    const parts = buildTower(t.type, t.level, t.branch, t.ultimate);
     const holder = new THREE.Group();
     holder.position.set(t.x, 0, t.z);
     holder.add(parts.group);
@@ -225,7 +235,7 @@ export function createView(ctx, island, fx, audio) {
     if (!o) return;
     const yaw = o.parts.head ? o.parts.head.rotation.y : 0;
     o.holder.remove(o.parts.group);
-    o.parts = buildTower(t.type, t.level, t.branch);
+    o.parts = buildTower(t.type, t.level, t.branch, t.ultimate);
     if (o.parts.head) o.parts.head.rotation.y = yaw;
     o.holder.add(o.parts.group);
     startScaffold(o, t.level);
@@ -267,7 +277,29 @@ export function createView(ctx, island, fx, audio) {
     scene.add(bar.g);
     m.group.position.set(e.pos.x, e.pos.y, e.pos.z);
     m.group.rotation.y = Math.atan2(e.dir.x, e.dir.z);
-    const o = { m, bar, spawnT: 0, scale: ENEMY_SCALE[e.type], lastHp: e.hp, acc: 0, accT: 0 };
+    let scale = ENEMY_SCALE[e.type];
+    if (e.elite) {
+      // Elites wear a small gold crown and stand on a ring in their trait's colour.
+      scale *= e.size / e.def.size;
+      const crown = new THREE.Group();
+      const gold = new THREE.MeshStandardMaterial({ color: '#ffd34a', emissive: '#ffb000', emissiveIntensity: 1.4, metalness: 0.6, roughness: 0.3, flatShading: true });
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        const sp = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.2, 4), gold);
+        sp.position.set(Math.cos(a) * 0.16, 0.1, Math.sin(a) * 0.16);
+        crown.add(sp);
+      }
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.035, 4, 12).rotateX(Math.PI / 2), gold);
+      crown.add(band);
+      crown.position.y = m.height + 0.12;
+      m.body.add(crown);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.68, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(TRAIT_COLOR[e.elite]).multiplyScalar(1.8), transparent: true, opacity: 0.7, depthWrite: false }));
+      ring.position.y = 0.07;
+      m.group.add(ring);
+      m.wings.push({ aura: ring });
+      bar.fg.material.color.set('#ffcc33');
+    }
+    const o = { m, bar, spawnT: 0, scale, lastHp: e.hp, acc: 0, accT: 0 };
     enemies.set(e.id, o);
     return o;
   }
@@ -334,9 +366,123 @@ export function createView(ctx, island, fx, audio) {
     return v;
   }
 
+  // ---- Hero ----
+  let hero = null;
+  function heroModel() {
+    if (!game || !game.hero) return null;
+    if (!hero || hero.id !== game.hero.heroId) {
+      if (hero) scene.remove(hero.m.group);
+      hero = { id: game.hero.heroId, m: buildHero(game.hero.heroId) };
+      scene.add(hero.m.group);
+    }
+    return hero;
+  }
+  function dropHero() { if (hero) { scene.remove(hero.m.group); hero = null; } }
+  const SKILL_COLOR = { bash: '#ffd76a', rain: '#ffe3a0', whirl: '#9fe2ff', blizzard: '#bff4ff', bigbomb: '#ff8a2a', shadow: '#c58aff', breath: '#ff6a2a', stop: '#ffe27a' };
+
+  function heroSkillFx(ev) {
+    const H = ev.hero, p = { x: H.x, y: 0.6, z: H.z }, col = SKILL_COLOR[ev.skill];
+    fx.burst(fx.glowP, { x: H.x, y: 1.4, z: H.z }, 30, { color: fx.C(col, 2.5), speed: 3, size: 0.35, life: 0.6, up: 2, upBias: 0.5 });
+    if (hero) heroCheer(hero.m);
+    switch (ev.skill) {
+      case 'bash': case 'whirl': case 'breath': case 'blizzard': {
+        fx.ring(p, ev.radius, col, 0.7, { from: 0.1 });
+        fx.ring(p, ev.radius * 0.6, '#ffffff', 0.4, { from: 0.1 });
+        const n = ev.skill === 'blizzard' ? 120 : 60;
+        for (let i = 0; i < n; i++) {
+          const a = Math.random() * Math.PI * 2, r = Math.random() * 0.6;
+          fx.glowP.spawn({ x: H.x + Math.cos(a) * r, y: 0.6 + Math.random(), z: H.z + Math.sin(a) * r, vx: Math.cos(a) * ev.radius * 2, vy: 0.4, vz: Math.sin(a) * ev.radius * 2, ...fx.C(i % 3 ? col : '#ffffff', 2.2), size: 0.3, life: 0.6, drag: 2.5 });
+        }
+        addShake(ev.skill === 'blizzard' ? 0.3 : 0.5);
+        audio.play(ev.skill === 'blizzard' ? 'freeze' : ev.skill === 'breath' ? 'boom' : 'special');
+        break;
+      }
+      case 'rain': fx.ring({ x: ev.at.x, z: ev.at.z }, ev.radius, col, 3, { from: 1, hold: true }); audio.play('arrow'); break;
+      case 'bigbomb': fx.ring({ x: ev.at.x, z: ev.at.z }, ev.radius, '#ff5a3a', 0.8, { from: 1, hold: true }); audio.play('meteorCast'); break;
+      case 'shadow': {
+        for (const q of ev.points) {
+          fx.beam({ x: q.x - 1.4, y: q.y + 0.6, z: q.z - 1.4 }, { x: q.x + 1.4, y: q.y - 0.2, z: q.z + 1.4 }, 1, [2.2, 1.2, 3.2], 0.3);
+          fx.burst(fx.glowP, q, 12, { color: fx.C('#c58aff', 2.4), speed: 4, size: 0.3, life: 0.4, up: 0.5 });
+        }
+        addShake(0.4);
+        audio.play('pierce');
+        break;
+      }
+      case 'stop': {
+        fx.ring(p, 30, '#ffe27a', 1.2, { from: 0.02 });
+        for (const e of game.enemies) fx.burst(fx.glowP, { x: e.pos.x, y: e.pos.y + 1, z: e.pos.z }, 6, { color: fx.C('#ffe27a', 2.4), speed: 1.5, size: 0.3, life: 0.6, up: 1 });
+        audio.play('freeze');
+        break;
+      }
+      default: break;
+    }
+  }
+
+  // Arrow rain and dragon fire keep burning for a few seconds.
+  function zoneFx(dt) {
+    if (!game || dt <= 0) return;
+    for (const z of game.zones) {
+      const n = z.type === 'rain' ? 4 : 3;
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * z.r;
+        if (z.type === 'rain') fx.glowP.spawn({ x: z.x + Math.cos(a) * r, y: 7, z: z.z + Math.sin(a) * r, vy: -22, ...fx.C('#ffe3a0', 2), size: 0.16, life: 0.32 });
+        else fx.glowP.spawn({ x: z.x + Math.cos(a) * r, y: 0.3, z: z.z + Math.sin(a) * r, vy: 2.5, ...fx.C(Math.random() < 0.5 ? '#ff6a2a' : '#ffc14a', 2.4), size: 0.45, life: 0.5 });
+      }
+    }
+  }
+
   // ---- Event handling ----
   function handle(ev) {
     switch (ev.t) {
+      case 'heroPlace': {
+        const H = ev.hero;
+        fx.burst(fx.glowP, { x: H.x, y: 3, z: H.z }, 40, { color: fx.C('#ffe27a', 2.5), speed: 4, size: 0.35, life: 0.7, up: -1 });
+        fx.ring({ x: H.x, z: H.z }, 2.4, '#ffe27a', 0.6);
+        fx.burst(fx.softP, { x: H.x, y: 0.2, z: H.z }, 14, { color: fx.C('#e6d3b3'), speed: 3, size: 0.6, life: 0.6, up: 0.3, grow: 1.4, alpha: 0.7 });
+        const h = heroModel();
+        if (h) heroCheer(h.m);
+        audio.play('build');
+        break;
+      }
+      case 'heroMove': fx.ring({ x: ev.hero.goal.x, z: ev.hero.goal.z }, 1.2, '#ffe27a', 0.5); break;
+      case 'heroArrive': fx.burst(fx.softP, { x: ev.hero.x, y: 0.2, z: ev.hero.z }, 8, { color: fx.C('#e6d3b3'), speed: 2, size: 0.5, life: 0.5, up: 0.3, grow: 1.4, alpha: 0.6 }); break;
+      case 'heroSlash': {
+        const q = { x: ev.pos.x, y: 0.9, z: ev.pos.z };
+        const col = ev.fire ? '#ff8a3a' : '#fff2c4';
+        for (let i = 0; i < 10; i++) {
+          const a = ev.hero.facing + (i / 9 - 0.5) * 2.2;
+          fx.glowP.spawn({ x: q.x - Math.sin(a) * 0.6, y: q.y + (i / 9) * 0.4, z: q.z - Math.cos(a) * 0.6, vx: Math.cos(a) * 1.5, vy: 0, vz: -Math.sin(a) * 1.5, ...fx.C(col, 2.2), size: 0.28, life: 0.22 });
+        }
+        if (ev.radius > 1.2) fx.ring(q, ev.radius, col, 0.25);
+        audio.play('hit');
+        break;
+      }
+      case 'heroLine': {
+        const H = ev.hero;
+        fx.beam({ x: H.x, y: 1.0, z: H.z }, { x: ev.to.x, y: 0.9, z: ev.to.z }, 0.5, [2.4, 2.4, 1.8], 0.15);
+        audio.play('arrow');
+        break;
+      }
+      case 'heroSkill': heroSkillFx(ev); break;
+      case 'heroNoTarget': audio.play('error'); break;
+      case 'stomp': {
+        const e = ev.enemy;
+        fx.ring({ x: e.pos.x, z: e.pos.z }, ev.radius, '#ffb35a', 0.6, { from: 0.1 });
+        fx.burst(fx.softP, { x: e.pos.x, y: 0.3, z: e.pos.z }, 30, { color: fx.C('#9a8a78'), speed: 6, size: 0.9, life: 0.9, up: 0.4, grow: 1.8, alpha: 0.75 });
+        for (const t of ev.towers) fx.floatText({ x: t.x, y: 3.4, z: t.z }, '흔들!', 'jam');
+        addShake(0.7);
+        audio.play('boom');
+        break;
+      }
+      case 'enrage': {
+        const p = ev.enemy.pos;
+        fx.ring({ x: p.x, z: p.z }, 6, '#ff3a4a', 0.9);
+        fx.burst(fx.glowP, { x: p.x, y: 2, z: p.z }, 60, { color: fx.C('#ff3a4a', 3), speed: 6, size: 0.45, life: 0.8, up: 1 });
+        fx.floatText({ x: p.x, y: p.y + 5, z: p.z }, '분노!', 'crit');
+        addShake(0.8);
+        audio.play('bossWave');
+        break;
+      }
       case 'build': {
         addTower(ev.tower);
         fx.burst(fx.softP, { x: ev.tower.x, y: 0.2, z: ev.tower.z }, 18, { color: fx.C('#d8c3a0'), speed: 3, size: 0.6, life: 0.7, up: 0.4, grow: 1.5, alpha: 0.7 });
@@ -346,12 +492,14 @@ export function createView(ctx, island, fx, audio) {
         break;
       }
       case 'upgrade': {
-        rebuildTower(ev.tower);
+        if (ev.reshaped) rebuildTower(ev.tower);
         const p = { x: ev.tower.x, y: 1, z: ev.tower.z };
-        fx.burst(fx.glowP, p, 30, { color: fx.C('#ffd76a', 2), color2: fx.C('#fff6c8', 2), speed: 3, size: 0.3, life: 0.9, up: 1.5, upBias: 0.4, spread: 0.6 });
-        fx.ring({ x: ev.tower.x, z: ev.tower.z }, 2.2, '#ffd76a', 0.6);
+        const ult = ev.tier >= 4;
+        fx.burst(fx.glowP, p, ult ? 90 : 30, { color: fx.C('#ffd76a', ult ? 3 : 2), color2: fx.C('#fff6c8', 2), speed: ult ? 6 : 3, size: ult ? 0.4 : 0.3, life: ult ? 1.3 : 0.9, up: 1.5, upBias: 0.4, spread: 0.6 });
+        fx.ring({ x: ev.tower.x, z: ev.tower.z }, ult ? 4 : 2.2, '#ffd76a', ult ? 1 : 0.6);
+        if (ult) { fx.ring({ x: ev.tower.x, z: ev.tower.z }, 6, '#ffffff', 0.8); addShake(0.4); }
         if (selected === ev.tower) setSelected(ev.tower);
-        audio.play('upgrade');
+        audio.play(ult ? 'special' : 'upgrade');
         break;
       }
       case 'sell': {
@@ -621,7 +769,7 @@ export function createView(ctx, island, fx, audio) {
         const k = Math.max(0, e.hp / e.maxHp);
         o.bar.fg.scale.x = o.bar.fg.userData.w * k;
         o.bar.fg.position.x = -(o.bar.fg.userData.w * (1 - k)) / 2;
-        if (!e.def.boss) o.bar.fg.material.color.set(k > 0.5 ? '#6cff7a' : k > 0.25 ? '#ffd34a' : '#ff5a4a');
+        if (!e.def.boss && !e.elite) o.bar.fg.material.color.set(k > 0.5 ? '#6cff7a' : k > 0.25 ? '#ffd34a' : '#ff5a4a');
       }
       if (dt > 0 && e.burn && Math.random() < 0.6) {
         fx.glowP.spawn({ x: e.pos.x + fx.rand(0.3), y: e.pos.y + 0.6 + Math.random() * 0.6, z: e.pos.z + fx.rand(0.3), vy: 1.5, ...fx.C(Math.random() < 0.5 ? '#ff7a2a' : '#ffc14a', 2), size: 0.3, life: 0.4 });
@@ -630,6 +778,16 @@ export function createView(ctx, island, fx, audio) {
         fx.glowP.spawn({ x: e.pos.x + fx.rand(0.4), y: e.pos.y + 0.3 + Math.random(), z: e.pos.z + fx.rand(0.4), vy: -0.3, ...fx.C('#cff6ff', 1.4), size: 0.16, life: 0.6 });
       }
     }
+
+    const H = game.hero;
+    if (H && H.placed) {
+      const h = heroModel();
+      h.m.group.visible = true;
+      h.m.group.position.set(H.x, 0, H.z);
+      animateHero(h.m, H, time, dt);
+      if (selected === H) showRange(H.x, H.z, H.def.range, '#ffe27a');
+    } else if (hero) hero.m.group.visible = false;
+    zoneFx(dt);
 
     updateDying(dt);
     fx.syncProjectiles(game.projectiles);
@@ -653,6 +811,7 @@ export function createView(ctx, island, fx, audio) {
     for (const d of dying) { scene.remove(d.o.m.group); for (const mt of d.o.m.mats) mt.dispose(); }
     dying.length = 0;
     fx.clear();
+    dropHero();
     game = g;
     setSelected(null);
     setPlacement(null);
@@ -666,6 +825,7 @@ export function createView(ctx, island, fx, audio) {
   return {
     update, attach, setPlacement, setSelected,
     towerObject: (t) => towers.get(t.id),
+    heroObject: () => hero,
     muzzleWorld,
     setNumbers(on) { opts.numbers = on; },
   };

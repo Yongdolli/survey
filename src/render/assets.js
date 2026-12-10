@@ -84,6 +84,8 @@ export async function loadAssets() {
   mats.frost = std(recolor('td', (h, s, l) => (isOrange(h, s) ? [198, 0.62, Math.min(0.82, l + 0.12)] : isPink(h, s) ? [188, 0.85, Math.min(0.85, l + 0.1)] : null)));
   mats.cannon = std(recolor('td', (h, s, l) => (isOrange(h, s) ? [356, 0.62, l * 0.82] : null)));
   mats.vein = std(textures.td, { emissive: '#ffffff', emissiveMap: textures.td, emissiveIntensity: 1.5 });
+  // Autumn region: the kit's greens turn to orange and red leaves.
+  mats.autumn = std(recolor('td', (h, s, l) => (h >= 60 && h <= 170 && s > 0.18 ? [12 + (l * 60) % 30, Math.min(0.85, s * 1.15 + 0.1), Math.min(0.7, l * 1.02)] : null)));
 }
 
 export function modelSize(name) { return models[name].size; }
@@ -124,4 +126,11 @@ export function character(name, material) {
   const actions = {};
   for (const clip of src.animations) actions[clip.name] = mixer.clipAction(clip);
   return { obj, mixer, actions, size: src.size };
+}
+
+// A named part of a character (for example 'arm-right'), to hang gear on.
+export function characterNode(obj, name) {
+  let found = null;
+  obj.traverse((o) => { if (!found && o.name === name) found = o; });
+  return found;
 }

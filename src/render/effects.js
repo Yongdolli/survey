@@ -157,8 +157,10 @@ export function createEffects(scene, camera, renderer, overlay) {
   const arrowMat = mats.td;
   const shellGeo = geometry('weapon-ammo-cannonball').clone().scale(1.7, 1.7, 1.7);
   const shellMat = mats.td;
+  const boltGeo = new THREE.OctahedronGeometry(0.22, 0).scale(1, 2.2, 1);
+  const boltMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 2.6, 3.2) });
   function addProjectile(p) {
-    const m = new THREE.Mesh(p.kind === 'arrow' ? arrowGeo : shellGeo, p.kind === 'arrow' ? arrowMat : shellMat);
+    const m = p.bolt ? new THREE.Mesh(boltGeo, boltMat) : new THREE.Mesh(p.kind === 'arrow' ? arrowGeo : shellGeo, p.kind === 'arrow' ? arrowMat : shellMat);
     m.castShadow = true;
     m.position.set(p.pos.x, p.pos.y, p.pos.z);
     scene.add(m);
@@ -178,6 +180,8 @@ export function createEffects(scene, camera, renderer, overlay) {
       if (tv.lengthSq() > 1e-6) o.m.quaternion.setFromUnitVectors(up, tv.normalize());
       if (p.kind === 'shell' && Math.random() < 0.7) {
         softP.spawn({ x: p.pos.x, y: p.pos.y, z: p.pos.z, vx: rand(0.3), vy: 0.4, vz: rand(0.3), ...C('#d9d4cc'), a: 0.5, size: 0.35, life: 0.5, drag: 1, grow: 1.5 });
+      } else if (p.bolt) {
+        glowP.spawn({ x: p.pos.x, y: p.pos.y, z: p.pos.z, vx: rand(0.4), vy: rand(0.4), vz: rand(0.4), ...C('#bff4ff', 2.2), a: 0.8, size: 0.22, life: 0.3 });
       } else if (p.kind === 'arrow') {
         // A short glowing trail behind every arrow; sniper bolts leave a longer streak.
         const n = p.pierce ? 3 : 1;
