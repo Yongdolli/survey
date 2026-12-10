@@ -8,8 +8,8 @@ import { makeThumbnails } from './render/thumbs.js';
 import { createHud } from './ui/hud.js';
 import { createAudio } from './audio.js';
 import { Game } from './game/sim.js';
-import { TOWERS, TOWER_ORDER, METEOR } from './game/data.js';
-import { worldToTile, inGrid, tileToWorld, MAP } from './game/map.js';
+import { TOWER_ORDER, METEOR, POSSESS } from './game/data.js';
+import { worldToTile, inGrid, tileToWorld, Board, PORTAL_WORLD } from './game/map.js';
 
 const canvas = document.getElementById('c');
 const ctx = createScene(canvas);
@@ -23,41 +23,62 @@ let game = null;
 let difficulty = 'normal';
 let paused = false;
 let speed = 1;
-let placing = null;       // tower type, 'meteor' or null
+let placing = null;       // tower type, 'meteor', 'piece:<index>' or null
+let pieceRot = 0;
 let selected = null;
-let pendingTile = null;   // touch: first tap previews, second tap builds
+let pendingTile = null;   // touch: first tap previews, second tap confirms
 let endShownFor = null;
 let gameTime = 0;
+let lastPointer = null;   // last mouse position, to refresh previews after rotating
 
 const touchMode = ctx.mobile;
 const placeHint = touchMode ? '설치할 칸을 탭하고, 한 번 더 탭하면 설치돼요' : '빈 땅을 클릭해 설치 · Shift를 누르면 계속 설치 · 우클릭이나 Esc로 취소';
+const pieceHint = touchMode ? '붙일 곳을 탭하고 한 번 더 탭하면 놓여요 · 회전 버튼으로 돌리기' : '섬 가장자리에 붙여 놓으세요 · R로 회전 · 우클릭이나 Esc로 취소';
+
+const PROBLEM = {
+  void: '땅이 없는 곳이에요',
+  special: '포털과 수정 바로 옆에는 지을 수 없어요',
+  forest: '숲에는 지을 수 없어요',
+  enemy: '적이 지나가는 중이에요',
+  route: '길을 완전히 막을 수는 없어요',
+};
 
 // ---------- UI handlers ----------
 const hud = createHud(thumbs, {
   selectBuild(type) {
     audio.init();
-    if (!game) return;
+    if (!game || game.possessed) return;
     if (placing === type) return cancelPlacing();
-    if (game.gold < TOWERS[type].levels[0].cost) { audio.play('error'); hud.toast('골드가 부족해요', '', 1000); return; }
+    if (game.gold < game.towerCost(type)) { audio.play('error'); hud.toast('골드가 부족해요', '', 1000); return; }
     setSelected(null);
-    placing = type;
-    pendingTile = null;
-    hud.setPlacing(type);
-    hud.hint(placeHint);
-    audio.play('click');
+    beginPlacing(type, placeHint);
   },
+  selectPiece(i) {
+    audio.init();
+    if (placing === 'piece:' + i) return cancelPlacing();
+    selectPiece(i);
+  },
+  rotate() { rotatePiece(); },
   meteor() {
     audio.init();
-    if (!game) return;
+    if (!game || game.possessed) return;
     if (placing === 'meteor') return cancelPlacing();
     if (game.meteorCd > 0) { audio.play('error'); hud.toast(`유성은 ${Math.ceil(game.meteorCd)}초 뒤에 쓸 수 있어요`, '', 1200); return; }
     setSelected(null);
-    placing = 'meteor';
-    pendingTile = null;
-    hud.setPlacing('meteor');
-    hud.hint(touchMode ? '유성을 떨어뜨릴 곳을 탭하세요' : '유성을 떨어뜨릴 곳을 클릭하세요 · Esc로 취소');
-    audio.play('click');
+    beginPlacing('meteor', touchMode ? '유성을 떨어뜨릴 곳을 탭하세요' : '유성을 떨어뜨릴 곳을 클릭하세요 · Esc로 취소');
   },
+  choose(i) {
+    audio.init();
+    if (!game || !game.draft) return;
+    const o = game.draft.options[i];
+    game.choose(i);
+    if (i < 0) { audio.play('coin'); hud.toast('보상을 건너뛰었어요<small>+25 골드</small>', '', 1500); }
+    if (o && o.kind === 'piece') {
+      // Go straight into placing the new piece.
+      selectPiece(game.pieces.length - 1);
+    } else nextHint();
+  },
+  possess() { tryPossess(); },
   nextWave() {
     audio.init();
     if (game && game.startNextWave(true)) hud.hint('');
@@ -86,6 +107,14 @@ const hud = createHud(thumbs, {
   click() { audio.init(); audio.play('click'); },
 });
 
+function selectPiece(i) {
+  if (!game || game.possessed || !game.pieces[i]) return;
+  setSelected(null);
+  pieceRot = 0;
+  beginPlacing('piece:' + i, pieceHint);
+  hud.setRotate(true);
+}
+
 function syncAudioUi() {
   hud.setSound(audio.settings.sfx || audio.settings.music);
   hud.setAudioOptions(audio.settings);
@@ -98,17 +127,44 @@ function setSelected(t) {
   hud.setSelected(t);
 }
 
+function beginPlacing(kind, hintText) {
+  placing = kind;
+  pendingTile = null;
+  hud.setPlacing(kind);
+  hud.setRotate(false);
+  hud.hint(hintText);
+  view.setPlacement(null);
+  aim.visible = false;
+  audio.play('click');
+  if (lastPointer) refreshPreview(lastPointer);
+}
+
 function cancelPlacing() {
   placing = null;
   pendingTile = null;
   hud.setPlacing(null);
+  hud.setRotate(false);
   view.setPlacement(null);
   aim.visible = false;
-  hud.hint(game && game.state === 'playing' && game.waveIndex < 0 ? (game.towers.length ? '준비되면 위쪽의 웨이브 시작을 누르세요' : firstHint()) : '');
+  nextHint();
 }
 
-function firstHint() {
-  return touchMode ? '아래에서 포탑을 골라 길 옆 빈 땅에 세워 보세요' : '아래에서 포탑을 고르고 길 옆 빈 땅에 세워 보세요 (단축키 1~4)';
+function nextHint() {
+  if (!game || game.state !== 'playing' || game.waveIndex >= 0 || game.draft) { hud.hint(''); return; }
+  if (game.pieces.length) hud.hint('아래의 땅 조각을 골라 섬에 붙여 보세요');
+  else if (!game.towers.length) hud.hint(touchMode ? '아래에서 포탑을 골라 길 옆 빈 땅에 세워 보세요' : '아래에서 포탑을 고르고 길 옆 빈 땅에 세워 보세요 (단축키 1~4)');
+  else hud.hint('포탑으로 길을 막으면 적이 돌아가요 · 준비되면 웨이브 시작');
+}
+
+function rotatePiece() {
+  if (!placing || !placing.startsWith('piece:')) return;
+  pieceRot = (pieceRot + 1) % 4;
+  audio.play('click');
+  if (pendingTile && pendingTile.piece) {
+    const info = pieceInfo(pendingTile);
+    pendingTile = info;
+    view.setPlacement(info);
+  } else if (lastPointer) refreshPreview(lastPointer);
 }
 
 function setPaused(p) {
@@ -130,6 +186,7 @@ function resetCamera() {
 }
 
 function startGame() {
+  endPossessCamera(true);
   game = new Game(difficulty);
   view.attach(game);
   hud.attach(game);
@@ -143,20 +200,23 @@ function startGame() {
   setSelected(null);
   resetCamera();
   hud.show(null);
-  hud.hint(firstHint());
+  audio.play('draft');
 }
 
 function toMenu() {
+  endPossessCamera(true);
   game = null;
-  view.attach(null);
+  view.attach(null, new Board());
+  hud.attach(null);
   paused = false;
   cancelPlacing();
   hud.show('menu');
+  resetCamera();
   ctx.controls.autoRotate = true;
   ctx.controls.autoRotateSpeed = 0.35;
 }
 
-// ---------- Input ----------
+// ---------- Picking ----------
 const ray = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -167,10 +227,14 @@ aim.position.y = 0.12;
 aim.visible = false;
 ctx.scene.add(aim);
 
-function pick(e) {
+function setRay(e) {
   const r = canvas.getBoundingClientRect();
   ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, ctx.camera);
+}
+
+function pick(e) {
+  setRay(e);
   // Towers first, so clicking the top of a tall tower selects it.
   if (game) {
     let best = null;
@@ -184,42 +248,65 @@ function pick(e) {
   }
   if (!ray.ray.intersectPlane(ground, hit)) return null;
   const { c, r: row } = worldToTile(hit.x, hit.z);
-  return { c, r: row, x: hit.x, z: hit.z, tower: game ? game.towerAt.get(MAP.key(c, row)) : null };
+  return { c, r: row, x: hit.x, z: hit.z, tower: game && inGrid(c, row) ? game.towerAt.get(game.key(c, row)) : null };
 }
 
 function placementInfo(p) {
   if (!p || !inGrid(p.c, p.r)) return null;
-  const valid = game.canPlace(p.c, p.r) && game.gold >= TOWERS[placing].levels[0].cost;
-  return { c: p.c, r: p.r, type: placing, valid };
+  const problem = game.placeProblem(p.c, p.r);
+  const poor = game.gold < game.towerCost(placing);
+  return { c: p.c, r: p.r, type: placing, valid: !problem && !poor, problem, poor };
 }
 
+function pieceInfo(p) {
+  if (!p) return null;
+  const piece = game.pieces[+placing.slice(6)];
+  if (!piece) return null;
+  const cells = game.board.pieceCells(piece, p.c, p.r, pieceRot);
+  return { piece: true, c: p.c, r: p.r, cells, valid: game.board.canPlacePiece(piece, p.c, p.r, pieceRot) };
+}
+
+function refreshPreview(e) {
+  if (!game || !placing) return;
+  const p = pick(e);
+  if (placing === 'meteor') {
+    if (p) { aim.visible = true; aim.position.x = p.x; aim.position.z = p.z; }
+  } else if (placing.startsWith('piece:')) view.setPlacement(pieceInfo(p));
+  else view.setPlacement(placementInfo(p));
+}
+
+// ---------- Pointer input ----------
 let down = null;
 const active = new Set();
 canvas.addEventListener('pointerdown', (e) => {
   audio.init();
   active.add(e.pointerId);
-  down = active.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now(), button: e.button } : null;
+  down = active.size === 1 ? { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, t: performance.now(), button: e.button, moved: false, fired: false } : null;
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'mouse') lastPointer = { clientX: e.clientX, clientY: e.clientY };
+  if (P.on) { possessPointerMove(e); return; }
   if (!game || e.pointerType !== 'mouse' || e.buttons) return;
-  const p = pick(e);
-  if (placing === 'meteor') {
-    if (p) { aim.visible = true; aim.position.x = p.x; aim.position.z = p.z; }
-  } else if (placing) {
-    view.setPlacement(placementInfo(p));
-  }
-  canvas.style.cursor = placing ? 'crosshair' : p && p.tower ? 'pointer' : '';
+  refreshPreview(e);
+  if (!placing) {
+    const p = pick(e);
+    canvas.style.cursor = p && p.tower ? 'pointer' : '';
+  } else canvas.style.cursor = 'crosshair';
 });
 function endPointer(e) {
   active.delete(e.pointerId);
   if (!down || !game) { down = null; return; }
-  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
-  const quick = performance.now() - down.t < 600;
-  const btn = down.button;
+  const d = down;
   down = null;
-  if (moved > 8 || !quick) return;
-  if (btn === 2) { cancelPlacing(); setSelected(null); return; }
-  if (btn !== 0) return;
+  const moved = d.moved || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8;
+  const quick = performance.now() - d.t < 600;
+  if (P.on) {
+    if (!moved && d.button === 0 && !d.fired) possessFire(e);
+    return;
+  }
+  if (moved || !quick) return;
+  if (d.button === 2) { cancelPlacing(); setSelected(null); return; }
+  if (d.button !== 0) return;
   onTap(e);
 }
 canvas.addEventListener('pointerup', endPointer);
@@ -227,7 +314,7 @@ canvas.addEventListener('pointercancel', (e) => { active.delete(e.pointerId); do
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 function onTap(e) {
-  if (game.state !== 'playing' || paused) return;
+  if (game.state !== 'playing' || paused || game.draft) return;
   const p = pick(e);
   if (placing === 'meteor') {
     if (!p) return;
@@ -239,8 +326,8 @@ function onTap(e) {
     if (game.castMeteor(p.x, p.z)) cancelPlacing();
     return;
   }
-  if (placing) {
-    const info = placementInfo(p);
+  if (placing && placing.startsWith('piece:')) {
+    const info = pieceInfo(p);
     if (!info) return;
     if (touchMode && (!pendingTile || pendingTile.c !== info.c || pendingTile.r !== info.r)) {
       pendingTile = info;
@@ -248,13 +335,40 @@ function onTap(e) {
       if (!info.valid) audio.play('error');
       return;
     }
-    if (!info.valid) { audio.play('error'); if (p.tower) { cancelPlacing(); setSelected(p.tower); } return; }
+    if (!info.valid) { audio.play('error'); hud.toast('기존 섬에 맞닿은 빈 하늘에만 놓을 수 있어요', '', 1500); return; }
+    const before = game.board.routeLen;
+    if (game.placePiece(+placing.slice(6), info.c, info.r, pieceRot)) {
+      const diff = game.board.routeLen - before;
+      if (diff > 0) hud.toast(`길이 ${diff}칸 늘었어요`, '', 1500);
+      cancelPlacing();
+    }
+    return;
+  }
+  if (placing) {
+    const info = placementInfo(p);
+    if (!info) return;
+    if (touchMode && (!pendingTile || pendingTile.c !== info.c || pendingTile.r !== info.r)) {
+      pendingTile = info;
+      view.setPlacement(info);
+      if (!info.valid) { audio.play('error'); if (info.problem && info.problem !== 'taken') hud.hint(PROBLEM[info.problem]); }
+      else hud.hint('한 번 더 탭하면 설치돼요');
+      return;
+    }
+    if (!info.valid) {
+      audio.play('error');
+      if (p.tower) { cancelPlacing(); setSelected(p.tower); return; }
+      if (info.poor) hud.toast('골드가 부족해요', '', 1000);
+      else if (PROBLEM[info.problem]) hud.toast(PROBLEM[info.problem], '', 1400);
+      return;
+    }
     const type = placing;
+    const before = game.board.routeLen;
     const t = game.build(type, info.c, info.r);
     if (t) {
-      const keep = e.shiftKey && game.gold >= TOWERS[type].levels[0].cost;
+      const diff = game.board.routeLen - before;
+      if (diff > 0) hud.toast(`적이 ${diff}칸 더 돌아가요`, '', 1300);
+      const keep = e.shiftKey && game.gold >= game.towerCost(type);
       if (!keep) cancelPlacing(); else { pendingTile = null; view.setPlacement(placementInfo(p)); }
-      if (game.waveIndex < 0) hud.hint('준비되면 위쪽의 웨이브 시작을 누르세요');
     }
     return;
   }
@@ -262,19 +376,217 @@ function onTap(e) {
   else if (selected) setSelected(null);
 }
 
-addEventListener('keydown', (e) => {
-  if (!game || e.repeat) return;
+// ---------- Tower possession ----------
+const P = {
+  on: false, tower: null, yaw: 0, pitch: -0.42, blend: 0, leaving: false,
+  savedPos: new THREE.Vector3(), savedTarget: new THREE.Vector3(),
+  cursor: { x: innerWidth / 2, y: innerHeight / 2 }, holdStart: 0, turn: 0, aimPoint: null, aimEnemy: null,
+};
+const reachRing = new THREE.Mesh(new THREE.RingGeometry(0.985, 1, 128).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffb062', transparent: true, opacity: 0.35, depthWrite: false }));
+reachRing.position.y = 0.1;
+reachRing.visible = false;
+ctx.scene.add(reachRing);
+const xhair = document.getElementById('xhair');
+
+function tryPossess() {
+  audio.init();
+  if (!game || !selected) return;
+  if (game.possessCd > 0) { audio.play('error'); hud.toast(`${Math.ceil(game.possessCd)}초 뒤에 다시 탈 수 있어요`, '', 1200); return; }
+  if (game.possess(selected)) {
+    // possess event starts the camera on the next frame
+  } else audio.play('error');
+}
+
+function startPossessCamera(t) {
+  cancelPlacing();
+  const tw = t;
+  setSelected(null);
+  P.on = true; P.tower = tw; P.blend = 0; P.leaving = false; P.turn = 0;
+  P.savedPos.copy(ctx.camera.position);
+  P.savedTarget.copy(ctx.controls.target);
+  ctx.controls.enabled = false;
+  ctx.controls.autoRotate = false;
+  ctx.manual = true;
+  // Face the nearest enemy, or else the stretch of route closest to the tower.
+  let tx = PORTAL_WORLD.x, tz = PORTAL_WORLD.z, bd = Infinity;
+  for (const e of game.enemies) {
+    const d = Math.hypot(e.pos.x - tw.x, e.pos.z - tw.z);
+    if (d < bd) { bd = d; tx = e.pos.x; tz = e.pos.z; }
+  }
+  if (bd === Infinity) {
+    let sx = 0, sz = 0, n = 0;
+    for (const c of game.board.route) {
+      const w = tileToWorld(c.c, c.r);
+      if (Math.hypot(w.x - tw.x, w.z - tw.z) < game.stats(tw).range * 1.5) { sx += w.x; sz += w.z; n++; }
+    }
+    if (n) { tx = sx / n; tz = sz / n; }
+  }
+  P.yaw = Math.atan2(tx - tw.x, tz - tw.z);
+  P.pitch = -0.42;
+  P.cursor = { x: innerWidth / 2, y: innerHeight * 0.55 };
+  const r = game.stats(tw).range * 1.7;
+  reachRing.scale.set(r, 1, r);
+  reachRing.position.x = tw.x; reachRing.position.z = tw.z;
+  reachRing.visible = true;
+  hud.setPossess(true, touchMode ? '탭해서 쏘기 · 드래그로 둘러보기' : '클릭해서 쏘기 (누르고 있으면 연사) · 드래그나 A/D로 둘러보기 · Esc로 내리기');
+  canvas.style.cursor = touchMode ? '' : 'none';
+  audio.play('possess');
+}
+
+function endPossessCamera(instant = false) {
+  if (!P.on) return;
+  reachRing.visible = false;
+  hud.setPossess(false);
+  canvas.style.cursor = '';
+  xhair.classList.remove('show');
+  if (instant || !game) {
+    P.on = false; P.leaving = false;
+    ctx.manual = false;
+    ctx.controls.enabled = true;
+    ctx.camera.fov = ctx.baseFov;
+    ctx.camera.updateProjectionMatrix();
+    return;
+  }
+  P.leaving = true;
+  audio.play('unpossess');
+}
+
+const eye = new THREE.Vector3(), look = new THREE.Vector3(), tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3();
+const ease = (k) => k * k * (3 - 2 * k);
+function updatePossessCamera(dt) {
+  if (!P.on) return;
+  P.blend = THREE.MathUtils.clamp(P.blend + (P.leaving ? -dt : dt) / 0.45, 0, 1);
+  const tw = P.tower;
+  // Turning: keys, on-screen buttons, or the mouse resting at a screen edge.
+  let turn = P.turn;
+  if (!touchMode && !P.leaving && !down) {
+    const ex = P.cursor.x / innerWidth;
+    if (ex < 0.04) turn -= 1; else if (ex > 0.96) turn += 1;
+  }
+  P.yaw -= turn * dt * 1.6;
+  const mp = view.muzzleWorld(tw);
+  eye.set(tw.x, mp.y + 1.5, tw.z);
+  eye.x -= Math.sin(P.yaw) * 0.9; eye.z -= Math.cos(P.yaw) * 0.9;
+  look.set(Math.sin(P.yaw) * Math.cos(P.pitch), Math.sin(P.pitch), Math.cos(P.yaw) * Math.cos(P.pitch)).add(eye);
+  const k = ease(P.blend);
+  ctx.camera.position.lerpVectors(P.savedPos, eye, k);
+  tmpA.lerpVectors(P.savedTarget, look, k);
+  ctx.camera.lookAt(tmpA);
+  ctx.camera.fov = THREE.MathUtils.lerp(ctx.baseFov, 62, k);
+  ctx.camera.updateProjectionMatrix();
+  if (P.leaving && P.blend <= 0) {
+    P.on = false; P.leaving = false;
+    ctx.camera.position.copy(P.savedPos);
+    ctx.controls.target.copy(P.savedTarget);
+    ctx.camera.fov = ctx.baseFov;
+    ctx.camera.updateProjectionMatrix();
+    ctx.manual = false;
+    ctx.controls.enabled = true;
+    ctx.controls.update();
+    return;
+  }
+  if (P.leaving) return;
+  // Aim: the enemy closest to the crosshair on screen wins, otherwise the ground point.
+  resolveAim();
+  if (P.aimPoint) tw.aim = { x: P.aimPoint.x, z: P.aimPoint.z };
+  xhair.style.transform = `translate(${P.cursor.x}px, ${P.cursor.y}px)`;
+  xhair.classList.toggle('show', P.blend > 0.6);
+  // Hold to keep firing (mouse).
+  if (down && down.button === 0 && !down.moved && performance.now() - down.t > 180) {
+    if (possessFire(null, true)) down.fired = true;
+  }
+}
+
+function resolveAim() {
+  const r = canvas.getBoundingClientRect();
+  let best = null, bd = touchMode ? 90 : 70;
+  const v = tmpB;
+  for (const e of game.enemies) {
+    if (!game.canHit(P.tower, e)) continue;
+    v.set(e.pos.x, e.pos.y + 0.7, e.pos.z).project(ctx.camera);
+    if (v.z > 1) continue;
+    const sx = r.left + (v.x * 0.5 + 0.5) * r.width, sy = r.top + (-v.y * 0.5 + 0.5) * r.height;
+    const d = Math.hypot(sx - P.cursor.x, sy - P.cursor.y);
+    if (d < bd) { bd = d; best = e; }
+  }
+  P.aimEnemy = best;
+  if (best) P.aimPoint = { x: best.pos.x, z: best.pos.z };
+  else {
+    setRay({ clientX: P.cursor.x, clientY: P.cursor.y });
+    P.aimPoint = ray.ray.intersectPlane(ground, hit) ? { x: hit.x, z: hit.z } : null;
+  }
+  const far = P.aimPoint && Math.hypot(P.aimPoint.x - P.tower.x, P.aimPoint.z - P.tower.z) > game.stats(P.tower).range * 1.7;
+  xhair.classList.toggle('lock', !!best && !far);
+  xhair.classList.toggle('far', !P.aimPoint || far);
+}
+
+function possessPointerMove(e) {
+  if (e.pointerType === 'mouse' || (down && !down.moved)) P.cursor = { x: e.clientX, y: e.clientY };
+  if (!down) return;
+  const dx = e.clientX - down.lx, dy = e.clientY - down.ly;
+  if (!down.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) down.moved = true;
+  if (down.moved && !down.fired) {
+    P.yaw -= dx * 0.0055;
+    P.pitch = THREE.MathUtils.clamp(P.pitch + dy * 0.004, -1.1, -0.12);
+  }
+  down.lx = e.clientX; down.ly = e.clientY;
+}
+
+function possessFire(e, silent = false) {
+  if (!game || !game.possessed || paused || P.leaving || P.blend < 0.6) return false;
+  if (e) { P.cursor = { x: e.clientX, y: e.clientY }; resolveAim(); }
+  if (!P.aimPoint) return false;
+  if (P.tower.manualCd > 0) return false;
+  const ok = game.manualFire({ x: P.aimPoint.x, z: P.aimPoint.z, enemy: P.aimEnemy });
+  if (ok) { xhair.classList.remove('kick'); void xhair.offsetWidth; xhair.classList.add('kick'); }
+  return ok || silent;
+}
+
+for (const [id, dir] of [['pzLeft', -1], ['pzRight', 1]]) {
+  const b = document.getElementById(id);
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); P.turn = dir; });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => { if (P.turn === dir) P.turn = 0; });
+}
+document.getElementById('pzExit').addEventListener('click', () => { if (game) game.unpossess(); });
+
+// ---------- Keyboard ----------
+const held = new Set();
+addEventListener('keyup', (e) => {
   const k = e.key.toLowerCase();
+  held.delete(k);
+  if (P.on) P.turn = (held.has('a') || held.has('arrowleft') ? -1 : 0) + (held.has('d') || held.has('arrowright') ? 1 : 0);
+});
+addEventListener('keydown', (e) => {
+  if (!game) return;
+  const k = e.key.toLowerCase();
+  if (P.on && ['a', 'd', 'arrowleft', 'arrowright'].includes(k)) {
+    held.add(k);
+    P.turn = (held.has('a') || held.has('arrowleft') ? -1 : 0) + (held.has('d') || held.has('arrowright') ? 1 : 0);
+    e.preventDefault();
+    return;
+  }
+  if (e.repeat) return;
+  if (k === ' ') { e.preventDefault(); setPaused(!paused); return; }
+  if (game.draft && hud.draftOpen()) {
+    const i = ['1', '2', '3'].indexOf(k);
+    if (i >= 0 && game.draft.options[i]) document.querySelector(`[data-opt="${i}"]`).click();
+    return;
+  }
   if (k === 'escape') {
-    if (placing) cancelPlacing();
+    if (game.possessed) game.unpossess();
+    else if (placing) cancelPlacing();
     else if (selected) setSelected(null);
     else setPaused(!paused);
     return;
   }
-  if (k === ' ') { e.preventDefault(); setPaused(!paused); return; }
   if (paused || game.state !== 'playing') return;
+  if (game.possessed) { if (k === 't') game.unpossess(); return; }
   const idx = ['1', '2', '3', '4'].indexOf(k);
+  const pidx = ['5', '6', '7'].indexOf(k);
   if (idx >= 0) document.querySelector(`.card[data-type="${TOWER_ORDER[idx]}"]`).click();
+  else if (pidx >= 0) { if (game.pieces[pidx]) selectPiece(pidx); }
+  else if (k === 'r') rotatePiece();
+  else if (k === 't' && selected) tryPossess();
   else if (k === 'q') document.querySelector('.card.skill').click();
   else if (k === 'f') document.getElementById('speedBtn').click();
   else if (k === 'n') document.getElementById('nextBtn').click();
@@ -294,13 +606,24 @@ function frame(now) {
   let vdt = dt;
   if (game) {
     const playing = game.state === 'playing';
-    vdt = paused ? 0 : dt * (playing ? speed : 1);
+    // Possession slows the world down; the possession timer runs on real time.
+    const slow = game.possessed ? POSSESS.timeScale : 1;
+    vdt = paused ? 0 : dt * (playing ? speed * slow : 1);
+    if (!paused) game.tickPossess(dt);
     if (playing && !paused) game.update(vdt);
     gameTime += vdt;
+    for (const ev of game.events) {
+      if (ev.t === 'possess') startPossessCamera(ev.tower);
+      else if (ev.t === 'unpossess') endPossessCamera();
+      else if (ev.t === 'tooFar') hud.toast('너무 멀어요', '', 700);
+      else if (ev.t === 'draft' && placing) cancelPlacing();
+      else if (ev.t === 'draft') audio.play('draft');
+    }
     hud.handleEvents(game.events);
     view.update(vdt, gameTime);
     game.events.length = 0;
     if (selected && !game.towers.includes(selected)) setSelected(null);
+    if (placing && placing.startsWith('piece:') && !game.pieces[+placing.slice(6)]) cancelPlacing();
     if (game.state !== 'playing' && endShownFor !== game) {
       endShownFor = game;
       cancelPlacing();
@@ -311,6 +634,7 @@ function frame(now) {
     }
     hud.update();
   }
+  updatePossessCamera(dt);
   fx.update(vdt, () => {});
   island.update(time, dt);
   ctx.render(dt);
@@ -327,7 +651,7 @@ requestAnimationFrame((t) => {
 // Expose a tiny hook for automated checks.
 window.__skyisle = {
   get game() { return game; }, start: (d = 'normal') => { difficulty = d; startGame(); },
-  tileToWorld, ctx,
+  tileToWorld, ctx, possessState: P,
   screenOf(c, r, y = 0) {
     const w = tileToWorld(c, r);
     const v = new THREE.Vector3(w.x, y, w.z).project(ctx.camera);

@@ -1,13 +1,19 @@
-// Map layout: grid, enemy path, buildable tiles and decoration spots.
+// The board: a grid of floating land cells over open sky.
+// Ground enemies walk across land toward the crystal along the shortest route;
+// towers and forests block cells, so players shape the route ("mazing").
 import { TILE } from './data.js';
 
-export const GRID_W = 18;
-export const GRID_H = 12;
+export const GRID_W = 19;
+export const GRID_H = 13;
+export const PORTAL = { c: 0, r: 6 };
+export const CRYSTAL = { c: GRID_W - 1, r: 6 };
 
-// Ground path waypoints in grid coordinates (column, row).
-const WAYPOINTS = [
-  [0, 2], [5, 2], [5, 9], [9, 9], [9, 3], [13, 3], [13, 8], [17, 8],
-];
+export const FEATURES = {
+  forest: { name: '숲', desc: '설치도 통행도 안 되는 자연 벽이에요' },
+  swamp: { name: '늪', desc: '지나가는 적이 35% 느려져요' },
+  wind: { name: '돌풍', desc: '지나가는 적이 35% 빨라져요' },
+  vein: { name: '수정 광맥', desc: '이 칸의 포탑은 공격력 +30%' },
+};
 
 export function tileToWorld(c, r) {
   return { x: (c - (GRID_W - 1) / 2) * TILE, z: (r - (GRID_H - 1) / 2) * TILE };
@@ -24,7 +30,7 @@ export function inGrid(c, r) {
   return c >= 0 && r >= 0 && c < GRID_W && r < GRID_H;
 }
 
-// Small deterministic random generator so the map looks the same every time.
+// Small deterministic random generator.
 export function rng(seed) {
   let s = seed >>> 0;
   return () => {
@@ -36,7 +42,7 @@ export function rng(seed) {
   };
 }
 
-class Polyline {
+export class Polyline {
   constructor(points) {
     this.points = points;
     this.seg = [];
@@ -50,8 +56,7 @@ class Polyline {
     this.length = total;
   }
   sample(d, out = { x: 0, z: 0, dx: 1, dz: 0 }) {
-    if (d <= 0) d = 0;
-    if (d >= this.length) d = this.length - 1e-6;
+    d = Math.max(0, Math.min(this.length - 1e-6, d));
     for (const s of this.seg) {
       if (d <= s.start + s.len) {
         const t = (d - s.start) / s.len;
@@ -66,72 +71,170 @@ class Polyline {
   }
 }
 
-function buildMap() {
-  const pathTiles = new Set();
-  const key = (c, r) => c + ',' + r;
-  for (let i = 0; i < WAYPOINTS.length - 1; i++) {
-    const [c0, r0] = WAYPOINTS[i], [c1, r1] = WAYPOINTS[i + 1];
-    const dc = Math.sign(c1 - c0), dr = Math.sign(r1 - r0);
-    let c = c0, r = r0;
-    pathTiles.add(key(c, r));
-    while (c !== c1 || r !== r1) {
-      c += dc; r += dr;
-      pathTiles.add(key(c, r));
-    }
-  }
+// Straight-ish flight line for flying enemies.
+const pw = tileToWorld(PORTAL.c, PORTAL.r), cw = tileToWorld(CRYSTAL.c, CRYSTAL.r);
+const flyPts = [];
+for (let i = 0; i <= 14; i++) {
+  const t = i / 14;
+  flyPts.push({ x: pw.x - 2 + (cw.x - pw.x + 2) * t, z: pw.z + (cw.z - pw.z) * t - Math.sin(t * Math.PI) * 7 });
+}
+export const AIR_PATH = new Polyline(flyPts);
+export const PORTAL_WORLD = pw;
+export const CRYSTAL_WORLD = cw;
 
-  const start = tileToWorld(...WAYPOINTS[0]);
-  const end = tileToWorld(...WAYPOINTS[WAYPOINTS.length - 1]);
-  // Enemies walk in from beyond the island edge and stop at the crystal.
-  const groundPts = [{ x: start.x - TILE * 1.5, z: start.z }, ...WAYPOINTS.map(([c, r]) => tileToWorld(c, r))];
-  const ground = new Polyline(groundPts);
+// Starting land: a corridor between portal and crystal with a few bulges.
+const START_LAND = [
+  '...................',
+  '...................',
+  '...................',
+  '...LLL.......LLL...',
+  '..LLVL.......LLLL..',
+  'LLLLLLLFLLLLLLLLLLL',
+  'PLLLLLLLLLLLLLLFLLC',
+  'LLLLLLLLLSLLFLLLLLL',
+  '.......LLLL........',
+  '........LL.........',
+  '...................',
+  '...................',
+  '...................',
+];
 
-  // Flyers take a straight, slightly curved line from the portal to the crystal.
-  const flyPts = [];
-  const s0 = groundPts[0];
-  for (let i = 0; i <= 12; i++) {
-    const t = i / 12;
-    flyPts.push({
-      x: s0.x + (end.x - s0.x) * t,
-      z: s0.z + (end.z - s0.z) * t - Math.sin(t * Math.PI) * 6,
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+export class Board {
+  constructor() {
+    this.land = new Uint8Array(GRID_W * GRID_H);
+    this.feat = new Array(GRID_W * GRID_H).fill(null);
+    this.block = new Uint8Array(GRID_W * GRID_H);
+    this.dist = new Int16Array(GRID_W * GRID_H);
+    this.born = new Float32Array(GRID_W * GRID_H); // time a cell appeared (for rise animation)
+    this.version = 0;
+    START_LAND.forEach((row, r) => {
+      [...row].forEach((ch, c) => {
+        if (ch === '.') return;
+        const i = this.idx(c, r);
+        this.land[i] = 1;
+        this.feat[i] = { F: 'forest', V: 'vein', S: 'swamp', W: 'wind' }[ch] || null;
+      });
     });
+    this.computeFlow();
   }
-  const air = new Polyline(flyPts);
 
-  // Decorations (trees, rocks) block some tiles away from the path.
-  const blocked = new Set();
-  const decor = [];
-  const rand = rng(7);
-  const nearPath = (c, r) => {
-    for (let dc = -1; dc <= 1; dc++) for (let dr = -1; dr <= 1; dr++) {
-      if (pathTiles.has(key(c + dc, r + dr))) return true;
-    }
-    return false;
-  };
-  for (let r = 0; r < GRID_H; r++) {
-    for (let c = 0; c < GRID_W; c++) {
-      if (pathTiles.has(key(c, r)) || nearPath(c, r)) continue;
-      const edge = c === 0 || r === 0 || c === GRID_W - 1 || r === GRID_H - 1;
-      if (rand() < (edge ? 0.55 : 0.22)) {
-        blocked.add(key(c, r));
-        decor.push({ c, r, kind: rand() < 0.72 ? 'tree' : 'rock', seed: rand() });
+  idx(c, r) { return r * GRID_W + c; }
+  isLand(c, r) { return inGrid(c, r) && this.land[this.idx(c, r)] === 1; }
+  feature(c, r) { return inGrid(c, r) ? this.feat[this.idx(c, r)] : null; }
+  isSpecial(c, r) { return (c === PORTAL.c && r === PORTAL.r) || (c === CRYSTAL.c && r === CRYSTAL.r); }
+
+  walkable(c, r, extraBlock = -1) {
+    if (!inGrid(c, r)) return false;
+    const i = this.idx(c, r);
+    return this.land[i] === 1 && this.feat[i] !== 'forest' && !this.block[i] && i !== extraBlock;
+  }
+
+  bfs(extraBlock = -1, out = this.dist) {
+    out.fill(-1);
+    const q = [this.idx(CRYSTAL.c, CRYSTAL.r)];
+    out[q[0]] = 0;
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h];
+      const c = i % GRID_W, r = (i / GRID_W) | 0;
+      for (const [dc, dr] of DIRS) {
+        const nc = c + dc, nr = r + dr;
+        if (!this.walkable(nc, nr, extraBlock)) continue;
+        const j = this.idx(nc, nr);
+        if (out[j] !== -1) continue;
+        out[j] = out[i] + 1;
+        q.push(j);
       }
     }
+    return out;
   }
-  // Keep the crystal plinth area clear.
-  const endTile = WAYPOINTS[WAYPOINTS.length - 1];
-  blocked.add(key(endTile[0], endTile[1]));
 
-  return {
-    pathTiles, blocked, decor, ground, air,
-    start: groundPts[0], end,
-    portal: start,
-    crystal: end,
-    isBuildable(c, r) {
-      return inGrid(c, r) && !pathTiles.has(key(c, r)) && !blocked.has(key(c, r));
-    },
-    key,
-  };
+  computeFlow() {
+    this.bfs();
+    // Route from the portal for previews and the balance bot.
+    this.route = [];
+    let c = PORTAL.c, r = PORTAL.r, pd = [1, 0];
+    if (this.dist[this.idx(c, r)] < 0) { this.routeLen = Infinity; this.version++; return; }
+    this.route.push({ c, r });
+    while (!(c === CRYSTAL.c && r === CRYSTAL.r)) {
+      const n = this.nextStep(c, r, pd);
+      if (!n) break;
+      pd = [n.c - c, n.r - r];
+      c = n.c; r = n.r;
+      this.route.push({ c, r });
+    }
+    this.routeLen = this.route.length;
+    this.version++;
+  }
+
+  // Best neighbour toward the crystal, preferring to keep going straight.
+  nextStep(c, r, prefer) {
+    const d = this.dist[this.idx(c, r)];
+    let best = null;
+    for (const [dc, dr] of DIRS) {
+      const nc = c + dc, nr = r + dr;
+      if (!this.walkable(nc, nr)) continue;
+      const nd = this.dist[this.idx(nc, nr)];
+      if (nd < 0 || nd >= d) continue;
+      const straight = prefer && prefer[0] === dc && prefer[1] === dr;
+      if (!best || nd < best.nd || (nd === best.nd && straight)) best = { c: nc, r: nr, nd };
+    }
+    return best;
+  }
+
+  // Would blocking this cell keep the crystal reachable from the portal and from every given cell?
+  staysConnected(c, r, cells = []) {
+    const tmp = new Int16Array(GRID_W * GRID_H);
+    this.bfs(this.idx(c, r), tmp);
+    if (tmp[this.idx(PORTAL.c, PORTAL.r)] < 0) return false;
+    for (const k of cells) if (k !== this.idx(c, r) && tmp[k] < 0) return false;
+    return true;
+  }
+
+  routeLengthIfBlocked(c, r) {
+    const tmp = new Int16Array(GRID_W * GRID_H);
+    this.bfs(this.idx(c, r), tmp);
+    return tmp[this.idx(PORTAL.c, PORTAL.r)];
+  }
+
+  pieceCells(piece, c, r, rot) {
+    return piece.cells.map(([x, y, f]) => {
+      let a = x, b = y;
+      for (let k = 0; k < rot; k++) [a, b] = [-b, a];
+      return { c: c + a, r: r + b, f };
+    });
+  }
+
+  canPlacePiece(piece, c, r, rot) {
+    const cells = this.pieceCells(piece, c, r, rot);
+    const own = new Set(cells.map((p) => this.idx(p.c, p.r)));
+    let touches = false;
+    for (const p of cells) {
+      if (!inGrid(p.c, p.r) || this.isLand(p.c, p.r)) return false;
+      for (const [dc, dr] of DIRS) {
+        const nc = p.c + dc, nr = p.r + dr;
+        if (this.isLand(nc, nr) && !own.has(this.idx(nc, nr))) touches = true;
+      }
+    }
+    return touches;
+  }
+
+  placePiece(piece, c, r, rot, time = 0) {
+    if (!this.canPlacePiece(piece, c, r, rot)) return null;
+    const cells = this.pieceCells(piece, c, r, rot);
+    for (const p of cells) {
+      const i = this.idx(p.c, p.r);
+      this.land[i] = 1;
+      this.feat[i] = p.f || null;
+      this.born[i] = time;
+    }
+    this.computeFlow();
+    return cells;
+  }
+
+  setBlock(c, r, v) {
+    this.block[this.idx(c, r)] = v ? 1 : 0;
+    this.computeFlow();
+  }
 }
-
-export const MAP = buildMap();

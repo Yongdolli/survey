@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>하늘섬 수호자</title>
-<meta name="claude:search" content="하늘섬 수호자는 브라우저에서 바로 하는 3D 타워 디펜스 게임입니다. 구름 위에 떠 있는 섬에 석궁탑, 대포탑, 서리탑, 비전탑을 세우고 업그레이드해서 포털에서 몰려오는 고블린, 늑대, 골렘, 박쥐와 보스를 15웨이브 동안 막아 수정을 지킵니다. 로우폴리 판타지 그래픽에 빛나는 마법 효과와 유성 스킬이 있는 tower defense 전략 게임입니다.">
+<meta name="claude:search" content="하늘섬 수호자는 브라우저에서 바로 하는 3D 타워 디펜스 게임입니다. 웨이브마다 떠다니는 땅 조각을 붙여 적의 길을 직접 만들고, 카드로 축복을 고르고, 포탑에 올라타 직접 조준해 쏠 수 있습니다. 구름 위에 떠 있는 섬에 석궁탑, 대포탑, 서리탑, 비전탑을 세우고 업그레이드해서 포털에서 몰려오는 고블린, 늑대, 골렘, 박쥐와 보스를 15웨이브 동안 막아 수정을 지킵니다. 로우폴리 판타지 그래픽에 빛나는 마법 효과와 유성 스킬이 있는 tower defense 전략 게임입니다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Jua&display=swap" rel="stylesheet">
@@ -37,6 +37,8 @@
       </div>
     </div>
 
+    <div id="mods" class="mods" aria-label="받은 축복"></div>
+
     <div id="toast" class="toast"></div>
     <div id="hint" class="hint"></div>
 
@@ -47,8 +49,10 @@
         <button id="pClose" class="btn icon small" title="닫기 (Esc)" aria-label="닫기"><span class="ic" data-icon="close"></span></button>
       </div>
       <div id="pStats" class="p-stats"></div>
+      <div id="pSyn" class="p-syn"></div>
       <div id="pModeWrap" class="p-mode-wrap"><div class="p-sub">공격 대상</div><div id="pMode" class="seg"></div></div>
       <div id="pRecord" class="p-record"></div>
+      <button id="pPossess" class="btn possess"></button>
       <div class="p-actions">
         <button id="pUp" class="btn primary"></button>
         <button id="pSell" class="btn"></button>
@@ -59,12 +63,38 @@
       <div class="build" id="build"></div>
     </div>
     <div id="tip" class="tip" hidden></div>
+    <button id="rotBtn" class="btn rot" hidden aria-label="조각 회전 (R)"><span class="ic" data-icon="rotate"></span>회전</button>
+
+    <div id="draft" class="draft" hidden>
+      <div class="draft-card">
+        <div id="draftTitle" class="draft-title"></div>
+        <div id="draftSub" class="draft-sub"></div>
+        <div id="draftOpts" class="draft-opts"></div>
+        <div class="draft-foot">
+          <button id="draftPeek" class="btn">섬 살펴보기</button>
+          <button id="draftSkip" class="btn">건너뛰고 +25 골드</button>
+        </div>
+      </div>
+    </div>
+    <button id="draftBack" class="btn primary draft-back" hidden>보상 고르기로 돌아가기</button>
+
+    <div id="possessUi" class="possess-ui" hidden>
+      <div id="xhair" class="xhair"><i></i><i></i><i></i><i></i><b></b></div>
+      <div class="pz-top">
+        <div class="pz-name"><span id="pzName"></span> 조종 중</div>
+        <div class="pz-bar"><i id="pzBar"></i></div>
+        <div id="pzHelp" class="pz-help"></div>
+      </div>
+      <button id="pzLeft" class="btn icon pz-turn left" aria-label="왼쪽으로 돌기">◀</button>
+      <button id="pzRight" class="btn icon pz-turn right" aria-label="오른쪽으로 돌기">▶</button>
+      <button id="pzExit" class="btn pz-exit">내리기</button>
+    </div>
   </div>
 
   <div id="menu" class="screen">
     <div class="menu-card">
       <div class="logo">하늘섬 수호자</div>
-      <p class="tag">구름 위 떠 있는 섬의 수정을 노리고 그림자 군단이 몰려와요. 포탑을 세우고 키워서 15번의 공격을 막아 내세요.</p>
+      <p class="tag">구름 위 떠 있는 섬의 수정을 노리고 그림자 군단이 몰려와요. 땅 조각을 이어 붙여 길을 비틀고, 포탑을 세우고, 직접 올라타서 15번의 공격을 막아 내세요.</p>
       <div class="diff" id="diff"></div>
       <button id="startBtn" class="btn primary big">시작하기</button>
       <details class="howto">
@@ -72,8 +102,10 @@
         <ul>
           <li><b>설치</b> 아래 포탑을 고르고 빈 땅을 클릭 (휴대폰은 두 번 탭)</li>
           <li><b>카메라</b> 드래그로 회전, 휠이나 두 손가락으로 확대, 오른쪽 드래그로 이동</li>
-          <li><b>단축키</b> 1~4 포탑, Q 유성, U 업그레이드, X 판매, F 배속, Space 일시정지</li>
-          <li><b>팁</b> 대포는 공중을 못 맞혀요. 골렘은 갑옷이 있어서 서리탑과 비전탑이 잘 통해요</li>
+          <li><b>섬 조각</b> 웨이브를 막을 때마다 보상을 골라요. 땅 조각을 붙여 길을 늘이고, 포탑으로 길을 막아 적을 돌아가게 만드세요 (R로 회전)</li>
+          <li><b>탑승</b> 포탑을 고르고 탑승하기(T)를 누르면 직접 조준해서 쏴요. 시간이 느려지고 피해가 2.5배</li>
+          <li><b>단축키</b> 1~4 포탑, 5~7 땅 조각, Q 유성, T 탑승, U 업그레이드, X 판매, F 배속, Space 일시정지</li>
+          <li><b>팁</b> 서리탑 옆 대포는 느려진 적에게 2배 피해. 비전탑 둘을 3칸 안에 두면 번개 벽이 생겨요</li>
         </ul>
       </details>
     </div>

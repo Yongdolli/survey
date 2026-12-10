@@ -87,12 +87,18 @@ export function createAudio() {
     clear: () => [784, 988, 1175].forEach((f, i) => tone({ type: 'triangle', f, t: 0.3, v: 0.08, delay: i * 0.08 })),
     meteorCast: () => tone({ type: 'sawtooth', f: 200, f2: 900, t: 0.8, v: 0.08, filter: { f: 1500 }, at: 0.3 }),
     meteor: () => { noise({ t: 1.4, v: 0.55, f: 1200, f2: 40 }); tone({ type: 'sine', f: 70, f2: 25, t: 1.0, v: 0.5 }); },
+    land: () => { noise({ t: 0.6, v: 0.25, f: 300, f2: 90, at: 0.08 }); [330, 440, 554].forEach((f, i) => tone({ type: 'triangle', f, t: 0.35, v: 0.07, delay: 0.1 + i * 0.06 })); },
+    card: () => { [659, 880, 1109, 1319].forEach((f, i) => tone({ type: 'sine', f, t: 0.5, v: 0.08, delay: i * 0.05 })); noise({ t: 0.4, v: 0.05, f: 7000, type: 'highpass', delay: 0.1 }); },
+    draft: () => [523, 784].forEach((f, i) => tone({ type: 'triangle', f, t: 0.4, v: 0.08, delay: i * 0.1 })),
+    shatter: () => { noise({ t: 0.25, v: 0.15, f: 5000, f2: 1500, type: 'bandpass', q: 2 }); [2093, 2637].forEach((f, i) => tone({ type: 'sine', f, t: 0.2, v: 0.05, delay: i * 0.03 })); },
+    possess: () => { tone({ type: 'sawtooth', f: 160, f2: 640, t: 0.45, v: 0.09, filter: { f: 1800 }, at: 0.05 }); noise({ t: 0.4, v: 0.1, f: 600, f2: 3000, type: 'bandpass', q: 1 }); },
+    unpossess: () => tone({ type: 'sawtooth', f: 640, f2: 160, t: 0.35, v: 0.07, filter: { f: 1500 } }),
     click: () => tone({ type: 'triangle', f: 660, t: 0.05, v: 0.08 }),
     error: () => tone({ type: 'square', f: 180, t: 0.12, v: 0.06, filter: { f: 900 } }),
     win: () => [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone({ type: 'triangle', f, t: 0.45, v: 0.12, delay: i * 0.13 })),
     lose: () => [392, 349, 311, 262].forEach((f, i) => tone({ type: 'sawtooth', f, t: 0.6, v: 0.1, delay: i * 0.25, filter: { f: 1000 } })),
   };
-  const GAP = { arrow: 0.05, hit: 0.04, die: 0.04, zap: 0.06, frost: 0.08, cannon: 0.06, boom: 0.06, coin: 0.05 };
+  const GAP = { arrow: 0.05, hit: 0.04, die: 0.04, zap: 0.06, frost: 0.08, cannon: 0.06, boom: 0.06, coin: 0.05, shatter: 0.05 };
 
   function play(name) {
     if (!ctx || !settings.sfx) return;

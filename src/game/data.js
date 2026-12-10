@@ -95,7 +95,7 @@ export const WAVES = [
   [{ type: 'goblin', count: 20, every: 0.4 }, { type: 'bat', count: 12, every: 0.6, delay: 3 }, { type: 'golem', count: 8, every: 1.4, delay: 6 }, { type: 'king', count: 1, every: 1, delay: 16 }],
 ];
 
-export let HP_LIN = 0.25, HP_QUAD = 0.032;
+export let HP_LIN = 0.38, HP_QUAD = 0.055;
 export function setHpCurve(a, b) { HP_LIN = a; HP_QUAD = b; }
 export function hpScale(waveIndex) {
   const w = waveIndex; // 0-based
@@ -104,3 +104,69 @@ export function hpScale(waveIndex) {
 
 export const BETWEEN_WAVES = 18; // seconds before the next wave starts on its own
 export const METEOR = { cooldown: 45, delay: 0.9, radius: 4.6, dmg: 240 };
+
+// ---------- Land pieces ----------
+// Cells are [x, y] offsets; features get sprinkled on when a piece is drawn.
+export const PIECE_SHAPES = [
+  { id: 'I3', cells: [[0, 0], [1, 0], [2, 0]] },
+  { id: 'L3', cells: [[0, 0], [1, 0], [0, 1]] },
+  { id: 'I4', cells: [[0, 0], [1, 0], [2, 0], [3, 0]] },
+  { id: 'L4', cells: [[0, 0], [1, 0], [2, 0], [0, 1]] },
+  { id: 'T4', cells: [[0, 0], [1, 0], [2, 0], [1, 1]] },
+  { id: 'S4', cells: [[0, 0], [1, 0], [1, 1], [2, 1]] },
+  { id: 'O4', cells: [[0, 0], [1, 0], [0, 1], [1, 1]] },
+  { id: 'P5', cells: [[0, 0], [1, 0], [0, 1], [1, 1], [0, 2]] },
+  { id: 'X5', cells: [[1, 0], [0, 1], [1, 1], [2, 1], [1, 2]] },
+  { id: 'U5', cells: [[0, 0], [2, 0], [0, 1], [1, 1], [2, 1]] },
+  { id: 'L5', cells: [[0, 0], [0, 1], [0, 2], [1, 2], [2, 2]] },
+];
+
+export function makePiece(rand, waveIndex) {
+  const big = waveIndex >= 4 ? 0.55 : 0.3;
+  const pool = PIECE_SHAPES.filter((s) => (s.cells.length >= 5 ? rand() < big : true));
+  const shape = pool[Math.floor(rand() * pool.length)];
+  let vein = 0;
+  const cells = shape.cells.map(([x, y]) => {
+    const k = rand();
+    let f = null;
+    if (k < 0.14) f = 'forest';
+    else if (k < 0.25) f = 'swamp';
+    else if (k < 0.33 && shape.cells.length >= 4) f = 'wind';
+    else if (k < 0.39 && !vein) { f = 'vein'; vein++; }
+    return [x, y, f];
+  });
+  return { kind: 'piece', id: shape.id, cells };
+}
+
+// ---------- Blessing cards ----------
+export const CARDS = {
+  burn:      { name: '불타는 포탄', tower: 'cannon', max: 1, rare: false, desc: '대포에 맞은 적이 2.5초 동안 불타요 (포탄 피해의 50%).' },
+  bigShell:  { name: '대구경 포탄', tower: 'cannon', max: 1, rare: false, desc: '대포 폭발 범위 +35%.' },
+  crit:      { name: '치명타 화살', tower: 'arrow', max: 1, rare: false, desc: '화살이 25% 확률로 2.5배 피해를 줘요.' },
+  twin:      { name: '쌍발 석궁', tower: 'arrow', max: 1, rare: true, desc: '석궁탑이 다른 적에게 화살을 한 발 더 쏴요.' },
+  shards:    { name: '서리 파편', tower: 'frost', max: 1, rare: true, desc: '느려진 적이 죽으면 얼음 파편이 터져 주변에 피해를 줘요.' },
+  deepCold:  { name: '깊은 추위', tower: 'frost', max: 1, rare: false, desc: '서리탑 감속 +15%p, 피해 +50%.' },
+  chainPlus: { name: '연쇄 증폭', tower: 'arcane', max: 1, rare: false, desc: '번개가 2번 더 튕겨요.' },
+  overcharge:{ name: '과충전', tower: 'arcane', max: 1, rare: false, desc: '비전탑 피해 +35%.' },
+  training:  { name: '전투 훈련', max: 3, rare: false, desc: '모든 포탑 피해 +12%.' },
+  precision: { name: '정밀 조준', max: 2, rare: false, desc: '모든 포탑 사거리 +10%.' },
+  meteorMaster: { name: '유성 마스터', max: 1, rare: false, desc: '유성 재사용 시간 -40%, 피해 +30%.' },
+  interest:  { name: '하늘 은행', max: 1, rare: false, desc: '웨이브를 막을 때마다 가진 골드의 10%를 이자로 받아요 (최대 60).' },
+  shield:    { name: '수정 방패', max: 2, rare: false, desc: '생명 +5 (최대치도 함께 늘어요).' },
+  discount:  { name: '장인의 할인', max: 1, rare: false, desc: '포탑 설치와 업그레이드 비용 -15%.' },
+  bounty:    { name: '현상금', max: 1, rare: false, desc: '적 처치 골드 +25%.' },
+  execute:   { name: '처형', max: 1, rare: true, desc: '포탑 공격을 받은 일반 적의 체력이 12% 아래면 즉시 쓰러져요.' },
+  possess:   { name: '숙련된 조종사', max: 1, rare: false, desc: '포탑 탑승 시간 +5초, 재사용 시간 -40%.' },
+};
+
+// ---------- Synergies between neighbouring towers ----------
+export const SYNERGIES = {
+  shatter:   { name: '산산조각', desc: '옆에 서리탑: 느려진 적에게 2배 피해' },
+  iceArrow:  { name: '얼음 화살', desc: '옆에 서리탑: 맞은 적이 1초간 25% 느려짐' },
+  volley:    { name: '일제 사격', desc: '옆에 석궁탑: 공격 속도 +20%' },
+  resonance: { name: '번개 공명', desc: '옆에 비전탑: 연쇄 +1' },
+  wall:      { name: '번개 벽', desc: '3칸 안의 비전탑과 번개 벽을 만들어 지나가는 적을 지져요' },
+  vein:      { name: '수정 광맥', desc: '광맥 위: 공격력 +30%' },
+};
+
+export const POSSESS = { duration: 12, cooldown: 40, dmg: 2.5, rate: 1.5, timeScale: 0.55 };

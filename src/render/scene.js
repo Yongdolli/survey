@@ -12,6 +12,8 @@ export const SKY_HORIZON = new THREE.Color('#ffd3a8');
 const FOG = new THREE.Color('#f3cfb0');
 
 export function createScene(canvas) {
+  // manual: true while the game drives the camera itself (tower possession).
+  const api = { manual: false, baseFov: 42 };
   const mobile = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 2));
@@ -97,7 +99,8 @@ export function createScene(canvas) {
     bloom.resolution.set(w / 2, h / 2);
     camera.aspect = w / h;
     // Pull the camera back a little on tall screens so the island fits.
-    camera.fov = w / h < 0.8 ? 58 : 42;
+    api.baseFov = w / h < 0.8 ? 58 : 42;
+    if (!api.manual) camera.fov = api.baseFov;
     camera.updateProjectionMatrix();
   }
   resize();
@@ -117,8 +120,10 @@ export function createScene(canvas) {
   function addShake(amount) { shake = Math.min(1.2, shake + amount); }
 
   function render(dt) {
-    controls.update();
-    clampTarget();
+    if (!api.manual) {
+      controls.update();
+      clampTarget();
+    }
     if (shake > 0.001) {
       shakeOffset.set((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
       camera.position.add(shakeOffset);
@@ -130,5 +135,6 @@ export function createScene(canvas) {
     }
   }
 
-  return { renderer, scene, camera, controls, composer, render, addShake, mobile, sun };
+  Object.assign(api, { renderer, scene, camera, controls, composer, render, addShake, mobile, sun });
+  return api;
 }

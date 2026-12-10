@@ -1,11 +1,12 @@
 // Keeps the 3D scene in step with the game simulation and turns game events into effects.
 import * as THREE from 'three';
 import { buildTower, animateTower, buildEnemy, animateEnemy } from './models.js';
-import { TOWERS } from '../game/data.js';
-import { tileToWorld } from '../game/map.js';
+import { TOWERS, TILE } from '../game/data.js';
+import { tileToWorld, PORTAL_WORLD } from '../game/map.js';
 
 const ENEMY_SCALE = { goblin: 1.25, wolf: 1.3, golem: 1.15, bat: 1.35, ogre: 1.45, king: 1.5 };
 const DEATH_COLOR = { goblin: '#7fc95a', wolf: '#8a8cff', golem: '#b5aea4', bat: '#a86bff', ogre: '#ff8a5a', king: '#e06bff' };
+const SYN_COLOR = { shatter: '#9fe2ff', iceArrow: '#bff4ff', volley: '#ffd76a', resonance: '#e9a6ff' };
 
 export function createView(ctx, island, fx, audio) {
   const { scene, camera, addShake } = ctx;
@@ -25,17 +26,59 @@ export function createView(ctx, island, fx, audio) {
     fg.userData.w = bg.scale.x - 0.08;
     fg.scale.y = boss ? 1.1 : 0.6;
     g.add(bg, fg);
-    g.renderOrder = 10;
     bg.renderOrder = 10; fg.renderOrder = 11;
     return { g, fg };
   }
 
-  // ---- Placement helpers: tile highlight, range ring, ghost tower ----
-  const hl = new THREE.Mesh(new THREE.RingGeometry(0.0, 1, 4, 1).rotateX(-Math.PI / 2).rotateY(Math.PI / 4), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35, depthWrite: false }));
-  hl.scale.setScalar(1.38);
+  // ---- Route preview: glowing dots flowing from the portal to the crystal ----
+  const DOTS = 140;
+  const dots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.11, 6, 4), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.25, 2.2), transparent: true, opacity: 0.85, depthWrite: false }), DOTS);
+  dots.frustumCulled = false;
+  dots.count = 0;
+  scene.add(dots);
+  let routePts = [], routeLen = 0, routeVersion = -1;
+  function rebuildRoute(board) {
+    routePts = [{ x: PORTAL_WORLD.x - 2.2, z: PORTAL_WORLD.z }, ...board.route.map((p) => tileToWorld(p.c, p.r))];
+    routeLen = 0;
+    for (let i = 1; i < routePts.length; i++) routeLen += Math.hypot(routePts[i].x - routePts[i - 1].x, routePts[i].z - routePts[i - 1].z);
+    routeVersion = board.version;
+  }
+  const dm = new THREE.Matrix4();
+  function drawRoute(time) {
+    if (!routePts.length) { dots.count = 0; return; }
+    const gap = 0.9;
+    let n = 0;
+    const off = (time * 1.6) % gap;
+    for (let d = off; d < routeLen && n < DOTS; d += gap) {
+      let rem = d, i = 1;
+      while (i < routePts.length) {
+        const a = routePts[i - 1], b = routePts[i];
+        const l = Math.hypot(b.x - a.x, b.z - a.z);
+        if (rem <= l) {
+          const k = rem / l;
+          const s = 0.7 + 0.3 * Math.sin(d * 1.3 - time * 3);
+          dm.makeScale(s, s, s).setPosition(a.x + (b.x - a.x) * k, 0.14, a.z + (b.z - a.z) * k);
+          dots.setMatrixAt(n++, dm);
+          break;
+        }
+        rem -= l; i++;
+      }
+    }
+    dots.count = n;
+    dots.instanceMatrix.needsUpdate = true;
+  }
+
+  // ---- Placement helpers ----
+  const hlMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35, depthWrite: false });
+  const hlGeo = new THREE.PlaneGeometry(TILE * 0.96, TILE * 0.96).rotateX(-Math.PI / 2);
+  const hl = new THREE.Mesh(hlGeo, hlMat);
   hl.visible = false;
   hl.renderOrder = 3;
   scene.add(hl);
+  const pieceGhost = new THREE.InstancedMesh(new THREE.BoxGeometry(TILE * 0.94, 0.5, TILE * 0.94).translate(0, -0.2, 0), new THREE.MeshBasicMaterial({ color: '#8fff9a', transparent: true, opacity: 0.6, depthWrite: false }), 8);
+  pieceGhost.count = 0;
+  pieceGhost.frustumCulled = false;
+  scene.add(pieceGhost);
   const rangeGroup = new THREE.Group();
   const rangeFill = new THREE.Mesh(new THREE.CircleGeometry(1, 64).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.1, depthWrite: false }));
   const rangeEdge = new THREE.Mesh(new THREE.RingGeometry(0.975, 1, 96).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false }));
@@ -73,38 +116,85 @@ export function createView(ctx, island, fx, audio) {
     rangeEdge.material.color.set(color);
   }
 
-  function setPlacement(info) {
-    // info: null | { c, r, type, valid }
+  let selected = null;
+  function clearPlacement() {
     for (const k in ghosts) ghosts[k].group.visible = false;
     ghost = null;
-    if (!info) { hl.visible = false; if (!selected) rangeGroup.visible = false; return; }
+    hl.visible = false;
+    pieceGhost.count = 0;
+    if (!selected) rangeGroup.visible = false;
+  }
+
+  function setPlacement(info) {
+    // info: null | { c, r, type, valid } | { piece: true, cells, valid }
+    clearPlacement();
+    if (!info) return;
+    if (info.piece) {
+      const m = new THREE.Matrix4();
+      info.cells.forEach((p, i) => {
+        const w = tileToWorld(p.c, p.r);
+        pieceGhost.setMatrixAt(i, m.makeTranslation(w.x, 0.05, w.z));
+      });
+      pieceGhost.count = info.cells.length;
+      pieceGhost.instanceMatrix.needsUpdate = true;
+      pieceGhost.material.color.set(info.valid ? '#8fff9a' : '#ff6a6a');
+      return;
+    }
     const { x, z } = tileToWorld(info.c, info.r);
     hl.visible = true;
     hl.position.set(x, 0.1, z);
-    hl.material.color.set(info.valid ? '#ffffff' : '#ff5a5a');
+    hlMat.color.set(info.valid ? '#ffffff' : '#ff5a5a');
     if (info.type) {
       const g = getGhost(info.type);
       g.group.visible = info.valid;
       g.group.position.set(x, 0, z);
       ghost = g;
-      showRange(x, z, TOWERS[info.type].levels[0].range, info.valid ? '#ffffff' : '#ff5a5a');
-    } else if (!selected) {
-      rangeGroup.visible = false;
+      const range = game ? game.stats({ def: TOWERS[info.type], level: 0, type: info.type, syn: new Set(), c: info.c, r: info.r }).range : TOWERS[info.type].levels[0].range;
+      showRange(x, z, range, info.valid ? '#ffffff' : '#ff5a5a');
     }
   }
 
-  let selected = null;
   function setSelected(t) {
     selected = t;
     for (const [, o] of towers) o.sel.visible = false;
     if (!t) { rangeGroup.visible = false; return; }
     const o = towers.get(t.id);
     if (o) o.sel.visible = true;
-    showRange(t.x, t.z, TOWERS[t.type].levels[t.level].range, '#9fe2ff');
+    showRange(t.x, t.z, game.stats(t).range, '#9fe2ff');
+  }
+
+  // ---- Synergy links between neighbouring towers ----
+  const links = new THREE.Group();
+  scene.add(links);
+  const linkGeo = new THREE.BoxGeometry(1, 0.06, 0.16);
+  function rebuildLinks() {
+    while (links.children.length) { const m = links.children.pop(); m.material.dispose(); }
+    if (!game) return;
+    const seen = new Set();
+    for (const t of game.towers) {
+      for (const u of game.towers) {
+        if (t === u || Math.max(Math.abs(t.c - u.c), Math.abs(t.r - u.r)) !== 1) continue;
+        let kind = null;
+        if (t.type === 'cannon' && u.type === 'frost') kind = 'shatter';
+        else if (t.type === 'arrow' && u.type === 'frost') kind = 'iceArrow';
+        else if (t.type === 'arrow' && u.type === 'arrow') kind = 'volley';
+        else if (t.type === 'arcane' && u.type === 'arcane') kind = 'resonance';
+        if (!kind) continue;
+        const k = [t.id, u.id].sort().join('-');
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const len = Math.hypot(u.x - t.x, u.z - t.z) - 1.6;
+        const m = new THREE.Mesh(linkGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(SYN_COLOR[kind]).multiplyScalar(1.8), transparent: true, opacity: 0.8, depthWrite: false }));
+        m.position.set((t.x + u.x) / 2, 0.12, (t.z + u.z) / 2);
+        m.scale.x = len;
+        m.rotation.y = -Math.atan2(u.z - t.z, u.x - t.x);
+        links.add(m);
+      }
+    }
   }
 
   // ---- Towers ----
-  const selGeo = new THREE.RingGeometry(1.05, 1.22, 32).rotateX(-Math.PI / 2);
+  const selGeo = new THREE.RingGeometry(1.0, 1.15, 32).rotateX(-Math.PI / 2);
   function addTower(t) {
     const parts = buildTower(t.type, t.level);
     const holder = new THREE.Group();
@@ -161,7 +251,6 @@ export function createView(ctx, island, fx, audio) {
     enemies.delete(e.id);
   }
 
-  // ---- Event handling ----
   function muzzleWorld(t) {
     const o = towers.get(t.id);
     const v = new THREE.Vector3();
@@ -169,13 +258,14 @@ export function createView(ctx, island, fx, audio) {
     return v;
   }
 
+  // ---- Event handling ----
   function handle(ev) {
     switch (ev.t) {
       case 'build': {
-        const o = addTower(ev.tower);
-        o.pop = 0;
+        addTower(ev.tower);
         fx.burst(fx.softP, { x: ev.tower.x, y: 0.2, z: ev.tower.z }, 18, { color: fx.C('#d8c3a0'), speed: 3, size: 0.6, life: 0.7, up: 0.4, grow: 1.5, alpha: 0.7 });
         fx.ring({ x: ev.tower.x, z: ev.tower.z }, 1.8, '#fff2c4', 0.45);
+        rebuildLinks();
         audio.play('build');
         break;
       }
@@ -192,7 +282,23 @@ export function createView(ctx, island, fx, audio) {
         removeTower(ev.tower);
         fx.burst(fx.softP, { x: ev.tower.x, y: 0.6, z: ev.tower.z }, 24, { color: fx.C('#cfc4b4'), speed: 3, size: 0.7, life: 0.8, up: 0.8, grow: 1.4, alpha: 0.7 });
         fx.floatText({ x: ev.tower.x, y: 2, z: ev.tower.z }, `+${ev.value}`, 'gold');
+        rebuildLinks();
         audio.play('sell');
+        break;
+      }
+      case 'land': {
+        for (const p of ev.cells) {
+          const w = tileToWorld(p.c, p.r);
+          fx.burst(fx.glowP, { x: w.x, y: 0.3, z: w.z }, 8, { color: fx.C('#fff2c4', 1.6), speed: 2.5, size: 0.3, life: 0.8, up: 1.2 });
+          fx.burst(fx.softP, { x: w.x, y: -0.5, z: w.z }, 6, { color: fx.C('#e8e2d8'), speed: 2, size: 1.0, life: 1.0, up: 0.5, grow: 1.6, alpha: 0.7 });
+        }
+        audio.play('land');
+        break;
+      }
+      case 'chosen': {
+        if (ev.option && ev.option.kind === 'card') audio.play('card');
+        if (selected) setSelected(selected);
+        rebuildLinks();
         break;
       }
       case 'spawn': {
@@ -209,16 +315,12 @@ export function createView(ctx, island, fx, audio) {
           fx.burst(fx.glowP, mp, 10, { color: fx.C('#ffb04a', 2.5), speed: 3, size: 0.4, life: 0.25, up: 1 });
           fx.burst(fx.softP, mp, 6, { color: fx.C('#d6d0c8'), speed: 1.5, size: 0.5, life: 0.6, up: 1, grow: 2, alpha: 0.6 });
           audio.play('cannon');
-        } else {
-          audio.play('arrow');
-        }
+        } else audio.play('arrow');
         break;
       }
-      case 'impact': {
-        fx.glowSpark(ev.pos, '#ffe0a0', 5, 3);
-        audio.play('hit');
-        break;
-      }
+      case 'impact': fx.glowSpark(ev.pos, '#ffe0a0', 5, 3); audio.play('hit'); break;
+      case 'crit': fx.floatText({ x: ev.pos.x, y: ev.pos.y + 2, z: ev.pos.z }, '치명타!', 'crit'); break;
+      case 'execute': fx.floatText({ x: ev.enemy.pos.x, y: ev.enemy.pos.y + 2.2, z: ev.enemy.pos.z }, '처형!', 'crit'); break;
       case 'explode': {
         const p = { x: ev.pos.x, y: 0.4, z: ev.pos.z };
         fx.burst(fx.glowP, p, 26, { color: fx.C('#ff8a2a', 2.5), color2: fx.C('#ffd25a', 2.5), speed: 6, size: 0.5, life: 0.45, up: 1, gravity: 4 });
@@ -230,17 +332,22 @@ export function createView(ctx, island, fx, audio) {
         break;
       }
       case 'pulse': {
-        const t = ev.tower;
-        fx.ring({ x: t.x, z: t.z }, ev.range, '#8fe6ff', 0.6, { from: 0.15 });
-        const o = towers.get(t.id);
-        const mp = muzzleWorld(t);
-        fx.burst(fx.glowP, mp, 14, { color: fx.C('#bff4ff', 2), speed: 3, size: 0.25, life: 0.7, up: 0.5 });
+        const at = ev.at;
+        fx.ring({ x: at.x, z: at.z }, ev.range, '#8fe6ff', 0.6, { from: 0.15 });
+        const mp = ev.manual ? new THREE.Vector3(at.x, 1, at.z) : muzzleWorld(ev.tower);
+        fx.burst(fx.glowP, mp, ev.manual ? 40 : 14, { color: fx.C('#bff4ff', 2), speed: ev.manual ? 6 : 3, size: 0.28, life: 0.7, up: 0.8 });
         for (let i = 0; i < 18; i++) {
           const a = (i / 18) * Math.PI * 2;
-          fx.glowP.spawn({ x: t.x + Math.cos(a) * 0.8, y: 0.5, z: t.z + Math.sin(a) * 0.8, vx: Math.cos(a) * ev.range * 1.4, vy: 0.4, vz: Math.sin(a) * ev.range * 1.4, ...fx.C('#dff9ff', 1.6), size: 0.22, life: 0.6, drag: 2.5 });
+          fx.glowP.spawn({ x: at.x + Math.cos(a) * 0.8, y: 0.5, z: at.z + Math.sin(a) * 0.8, vx: Math.cos(a) * ev.range * 1.4, vy: 0.4, vz: Math.sin(a) * ev.range * 1.4, ...fx.C('#dff9ff', 1.6), size: 0.22, life: 0.6, drag: 2.5 });
         }
-        if (o) o.pop = Math.min(o.pop, 0.6);
         audio.play('frost');
+        break;
+      }
+      case 'shards': {
+        const p = { x: ev.pos.x, y: 0.8, z: ev.pos.z };
+        fx.burst(fx.glowP, p, 22, { color: fx.C('#cff6ff', 2.2), speed: 7, size: 0.25, life: 0.45, up: 0.8, gravity: 6 });
+        fx.ring(p, 2.6, '#bff4ff', 0.35);
+        audio.play('shatter');
         break;
       }
       case 'chain': {
@@ -258,8 +365,7 @@ export function createView(ctx, island, fx, audio) {
         fx.burst(fx.softP, p, 8 * big, { color: fx.C('#3b2f4a'), speed: 2, size: 0.7, life: 0.8, up: 1, grow: 1.5, alpha: 0.6 });
         fx.burst(fx.glowP, { x: p.x, y: p.y + 0.4, z: p.z }, 5, { color: fx.C('#ffd34a', 2.2), speed: 2, size: 0.28, life: 0.7, up: 2, upBias: 0.5, gravity: 6 });
         fx.floatText({ x: p.x, y: p.y + (o ? o.m.height * o.scale * 0.7 : 1.4), z: p.z }, `+${e.reward}`, 'gold');
-        if (e.def.boss) { addShake(0.9); fx.ring(p, 5, DEATH_COLOR[e.type], 0.8); audio.play('bossDie'); }
-        else audio.play('die');
+        if (e.def.boss) { addShake(0.9); fx.ring(p, 5, DEATH_COLOR[e.type], 0.8); audio.play('bossDie'); } else audio.play('die');
         removeEnemy(e);
         break;
       }
@@ -292,6 +398,8 @@ export function createView(ctx, island, fx, audio) {
         audio.play('meteor');
         break;
       }
+      case 'manualShot': addShake(ev.tower.type === 'cannon' ? 0.25 : 0.08); break;
+      case 'tooFar': case 'miss': audio.play('error'); break;
       case 'waveStart': audio.play(ev.boss ? 'bossWave' : 'wave'); break;
       case 'waveClear': audio.play('clear'); break;
       default: break;
@@ -299,8 +407,12 @@ export function createView(ctx, island, fx, audio) {
   }
 
   const v3 = new THREE.Vector3();
+  let wallTimer = 0;
   function update(dt, time) {
     if (!game) return;
+    island.syncBoard(game.board, time);
+    if (routeVersion !== game.board.version) rebuildRoute(game.board);
+    drawRoute(time);
     for (const ev of game.events) handle(ev);
 
     for (const t of game.towers) {
@@ -317,12 +429,27 @@ export function createView(ctx, island, fx, audio) {
     }
     if (ghost) animateTower(ghost, { id: 0, aim: null, fireFlash: 0, x: 0, z: 0 }, time, dt);
 
+    // Lightning walls crackle between paired arcane towers.
+    wallTimer -= dt;
+    if (wallTimer <= 0 && dt > 0) {
+      wallTimer = 0.07;
+      for (const w of game.walls) {
+        const a = muzzleWorld(w.a), b = muzzleWorld(w.b);
+        a.y -= 0.6; b.y -= 0.6;
+        const mid = { x: (a.x + b.x) / 2, y: 1.0, z: (a.z + b.z) / 2 };
+        fx.lightning([a, mid, b], { sparks: false, life: 0.1, steps: 6, jitter: w.active ? 0.55 : 0.3, width: w.active ? 0.2 : 0.11 });
+        if (Math.random() < (w.active ? 0.9 : 0.3)) {
+          const k = Math.random();
+          fx.glowP.spawn({ x: a.x + (b.x - a.x) * k, y: 1.0 + fx.rand(0.4), z: a.z + (b.z - a.z) * k, vy: 0.6, ...fx.C('#e7a6ff', 2), size: 0.25, life: 0.4 });
+        }
+      }
+    }
+
     for (const e of game.enemies) {
       const o = enemies.get(e.id);
       if (!o) continue;
       o.spawnT = Math.min(1, o.spawnT + dt * 3);
-      const g = o.m.group;
-      g.position.set(e.pos.x, e.pos.y, e.pos.z);
+      o.m.group.position.set(e.pos.x, e.pos.y, e.pos.z);
       animateEnemy(o.m, e, time, dt, o.scale * (0.3 + 0.7 * o.spawnT));
       const showBar = e.hp < e.maxHp || e.def.boss;
       o.bar.g.visible = showBar;
@@ -334,33 +461,46 @@ export function createView(ctx, island, fx, audio) {
         o.bar.fg.position.x = -(o.bar.fg.userData.w * (1 - k)) / 2;
         if (!e.def.boss) o.bar.fg.material.color.set(k > 0.5 ? '#6cff7a' : k > 0.25 ? '#ffd34a' : '#ff5a4a');
       }
+      if (dt > 0 && e.burn && Math.random() < 0.6) {
+        fx.glowP.spawn({ x: e.pos.x + fx.rand(0.3), y: e.pos.y + 0.6 + Math.random() * 0.6, z: e.pos.z + fx.rand(0.3), vy: 1.5, ...fx.C(Math.random() < 0.5 ? '#ff7a2a' : '#ffc14a', 2), size: 0.3, life: 0.4 });
+      }
+      if (dt > 0 && e.slowT > 0 && Math.random() < 0.15) {
+        fx.glowP.spawn({ x: e.pos.x + fx.rand(0.4), y: e.pos.y + 0.3 + Math.random(), z: e.pos.z + fx.rand(0.4), vy: -0.3, ...fx.C('#cff6ff', 1.4), size: 0.16, life: 0.6 });
+      }
     }
 
     fx.syncProjectiles(game.projectiles);
 
-    // Portal and crystal ambience
     if (dt > 0 && Math.random() < 0.5) {
       const pp = island.portalPos;
-      fx.glowP.spawn({ x: pp.x + fx.rand(0.3), y: pp.y + fx.rand(1.5), z: pp.z + fx.rand(1.6), vx: 1.2, vy: 0.3, vz: fx.rand(0.3), ...fx.C('#c45bff', 2), size: 0.2, life: 1.0 });
+      fx.glowP.spawn({ x: pp.x + fx.rand(0.3), y: pp.y + fx.rand(1.5), z: pp.z + fx.rand(1.4), vx: 1.2, vy: 0.3, vz: fx.rand(0.3), ...fx.C('#c45bff', 2), size: 0.2, life: 1.0 });
     }
     if (dt > 0 && Math.random() < 0.35) {
       const cp = island.crystalPos;
-      v3.set(cp.x + fx.rand(1.2), 1.2, cp.z + fx.rand(1.2));
+      v3.set(cp.x + fx.rand(1.0), 1.0, cp.z + fx.rand(1.0));
       fx.glowP.spawn({ x: v3.x, y: v3.y, z: v3.z, vy: 1.2, ...fx.C('#7fe3ff', 1.8), size: 0.16, life: 1.4 });
     }
     island.setCrystalHealth(game.lives / game.maxLives);
   }
 
-  function attach(g) {
-    // Clear everything from a previous game.
+  function attach(g, board) {
     for (const [, o] of towers) scene.remove(o.holder);
     towers.clear();
     for (const [id] of enemies) removeEnemy({ id });
     fx.clear();
+    game = g;
     setSelected(null);
     setPlacement(null);
-    game = g;
+    rebuildLinks();
+    routePts = [];
+    dots.count = 0;
+    island.syncBoard(g ? g.board : board, 0);
+    if (g) rebuildRoute(g.board);
   }
 
-  return { update, attach, setPlacement, setSelected, towerObject: (t) => towers.get(t.id) };
+  return {
+    update, attach, setPlacement, setSelected,
+    towerObject: (t) => towers.get(t.id),
+    muzzleWorld,
+  };
 }

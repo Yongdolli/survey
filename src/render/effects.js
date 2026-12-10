@@ -122,19 +122,20 @@ export function createEffects(scene, camera, renderer, overlay) {
   scene.add(bolts);
   const segs = [];
   const tmpM = new THREE.Matrix4(), tq = new THREE.Quaternion(), tv = new THREE.Vector3(), ts = new THREE.Vector3(), up = new THREE.Vector3(0, 0, 1);
-  function lightning(points) {
+  function lightning(points, opts = {}) {
+    const life = opts.life ?? 0.2, sparks = opts.sparks ?? true;
     for (let i = 0; i < points.length - 1; i++) {
       const a = points[i], b = points[i + 1];
-      const steps = 7;
+      const steps = opts.steps ?? 7;
       let prev = new THREE.Vector3(a.x, a.y, a.z);
       for (let s = 1; s <= steps; s++) {
         const t = s / steps;
-        const jit = s === steps ? 0 : 0.45;
+        const jit = s === steps ? 0 : (opts.jitter ?? 0.45);
         const cur = new THREE.Vector3(a.x + (b.x - a.x) * t + rand(jit), a.y + (b.y - a.y) * t + rand(jit), a.z + (b.z - a.z) * t + rand(jit));
-        segs.push({ a: prev, b: cur, life: 0.2, max: 0.2 });
+        segs.push({ a: prev, b: cur, life, max: life, w: opts.width ?? 0.09 });
         prev = cur;
       }
-      glowSpark(b, '#e7a6ff', 10);
+      if (sparks) glowSpark(b, '#e7a6ff', 10);
     }
   }
   function glowSpark(p, color, n = 8, speed = 4) {
@@ -230,7 +231,7 @@ export function createEffects(scene, camera, renderer, overlay) {
       s.life -= dt;
       if (s.life <= 0) { segs.splice(i, 1); continue; }
       if (n >= boltCap) continue;
-      const w = 0.09 * (s.life / s.max) + 0.02;
+      const w = s.w * (s.life / s.max) + 0.02;
       tv.subVectors(s.b, s.a);
       const len = tv.length();
       tq.setFromUnitVectors(up, tv.normalize());
