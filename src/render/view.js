@@ -251,6 +251,38 @@ export function createView(ctx, island, fx, audio) {
     enemies.delete(e.id);
   }
 
+  // Characters with a death animation fall over before they vanish.
+  const dying = [];
+  function startDying(e) {
+    const o = enemies.get(e.id);
+    if (!o || !o.m.actions || !o.m.actions.die) return false;
+    scene.remove(o.bar.g);
+    o.bar.fg.material.dispose();
+    enemies.delete(e.id);
+    const die = o.m.actions.die;
+    o.m.actions.walk.fadeOut(0.1);
+    die.reset().setLoop(THREE.LoopOnce, 1);
+    die.clampWhenFinished = true;
+    die.timeScale = 1.6;
+    die.fadeIn(0.1).play();
+    for (const mt of o.m.mats) mt.emissive.set('#000000');
+    dying.push({ o, t: 0 });
+    return true;
+  }
+  function updateDying(dt) {
+    for (let i = dying.length - 1; i >= 0; i--) {
+      const d = dying[i];
+      d.t += dt;
+      d.o.m.mixer.update(dt);
+      if (d.t > 0.8) d.o.m.group.position.y -= dt * 2.5;
+      if (d.t > 1.4) {
+        scene.remove(d.o.m.group);
+        for (const mt of d.o.m.mats) mt.dispose();
+        dying.splice(i, 1);
+      }
+    }
+  }
+
   function muzzleWorld(t) {
     const o = towers.get(t.id);
     const v = new THREE.Vector3();
@@ -366,7 +398,7 @@ export function createView(ctx, island, fx, audio) {
         fx.burst(fx.glowP, { x: p.x, y: p.y + 0.4, z: p.z }, 5, { color: fx.C('#ffd34a', 2.2), speed: 2, size: 0.28, life: 0.7, up: 2, upBias: 0.5, gravity: 6 });
         fx.floatText({ x: p.x, y: p.y + (o ? o.m.height * o.scale * 0.7 : 1.4), z: p.z }, `+${e.reward}`, 'gold');
         if (e.def.boss) { addShake(0.9); fx.ring(p, 5, DEATH_COLOR[e.type], 0.8); audio.play('bossDie'); } else audio.play('die');
-        removeEnemy(e);
+        if (!startDying(e)) removeEnemy(e);
         break;
       }
       case 'leak': {
@@ -469,6 +501,7 @@ export function createView(ctx, island, fx, audio) {
       }
     }
 
+    updateDying(dt);
     fx.syncProjectiles(game.projectiles);
 
     if (dt > 0 && Math.random() < 0.5) {
@@ -487,6 +520,8 @@ export function createView(ctx, island, fx, audio) {
     for (const [, o] of towers) scene.remove(o.holder);
     towers.clear();
     for (const [id] of enemies) removeEnemy({ id });
+    for (const d of dying) { scene.remove(d.o.m.group); for (const mt of d.o.m.mats) mt.dispose(); }
+    dying.length = 0;
     fx.clear();
     game = g;
     setSelected(null);

@@ -1,6 +1,7 @@
 // Entry point: wires the simulation, 3D view, UI, input and audio together.
 import * as THREE from 'three';
 import { createScene } from './render/scene.js';
+import { loadAssets } from './render/assets.js';
 import { buildIsland } from './render/island.js';
 import { createEffects } from './render/effects.js';
 import { createView } from './render/view.js';
@@ -12,6 +13,7 @@ import { TOWER_ORDER, METEOR, POSSESS } from './game/data.js';
 import { worldToTile, inGrid, tileToWorld, Board, PORTAL_WORLD } from './game/map.js';
 
 const canvas = document.getElementById('c');
+await loadAssets();
 const ctx = createScene(canvas);
 const island = buildIsland(ctx.scene);
 const fx = createEffects(ctx.scene, ctx.camera, ctx.renderer, document.getElementById('overlay'));
@@ -465,7 +467,7 @@ function updatePossessCamera(dt) {
   }
   P.yaw -= turn * dt * 1.6;
   const mp = view.muzzleWorld(tw);
-  eye.set(tw.x, mp.y + 1.5, tw.z);
+  eye.set(tw.x, mp.y + 2.3, tw.z);
   eye.x -= Math.sin(P.yaw) * 0.9; eye.z -= Math.cos(P.yaw) * 0.9;
   look.set(Math.sin(P.yaw) * Math.cos(P.pitch), Math.sin(P.pitch), Math.cos(P.yaw) * Math.cos(P.pitch)).add(eye);
   const k = ease(P.blend);

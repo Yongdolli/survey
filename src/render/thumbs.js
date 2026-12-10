@@ -45,6 +45,7 @@ export function makeThumbnails() {
   for (const type of ['goblin', 'wolf', 'golem', 'bat', 'ogre', 'king']) {
     const m = buildEnemy(type);
     if (type === 'bat') m.body.position.y = 0.5;
+    if (m.mixer) { m.actions.walk.stop(); m.actions.idle.play(); m.mixer.update(0.3); }
     enemy[type] = shot(m.group, Math.max(1, m.height), 0.5);
   }
   renderer.dispose();

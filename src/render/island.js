@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GRID_W, GRID_H, tileToWorld, rng, PORTAL_WORLD, CRYSTAL_WORLD } from '../game/map.js';
 import { TILE } from '../game/data.js';
+import { geometry, mats } from './assets.js';
 
 function colored(geo, color) {
   const g = geo.index ? geo.toNonIndexed() : geo;
@@ -67,16 +68,19 @@ export function buildIsland(scene) {
   const vc = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
   const CAP = GRID_W * GRID_H;
 
-  // ----- Land tiles (instanced) -----
-  const grassGeo = new THREE.BoxGeometry(TILE, 0.16, TILE).translate(0, -0.08, 0);
-  const grass = new THREE.InstancedMesh(grassGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95, flatShading: true }), CAP);
+  // ----- Land tiles (instanced Kenney tiles; route cells use the dirt tile) -----
+  const grassGeo = geometry('tile').clone().scale(TILE, 1.4, TILE).translate(0, -0.28, 0);
+  const grass = new THREE.InstancedMesh(grassGeo, mats.td, CAP);
   grass.receiveShadow = true;
-  const dirtGeo = new THREE.BoxGeometry(TILE, 0.45, TILE).translate(0, -0.385, 0);
-  const dirt = new THREE.InstancedMesh(dirtGeo, new THREE.MeshStandardMaterial({ color: '#8a5a36', roughness: 1, flatShading: true }), CAP);
+  const pathGeo = geometry('tile-dirt').clone().scale(TILE, 1.4, TILE).translate(0, -0.2, 0);
+  const path = new THREE.InstancedMesh(pathGeo, mats.td, CAP);
+  path.receiveShadow = true;
+  const dirtGeo = new THREE.BoxGeometry(TILE * 0.995, 0.45, TILE * 0.995).translate(0, -0.5, 0);
+  const dirt = new THREE.InstancedMesh(dirtGeo, new THREE.MeshStandardMaterial({ color: '#b87448', roughness: 1, flatShading: true }), CAP);
   dirt.receiveShadow = true;
   const rockGeos = [makeRockGeometry(1, 2.4), makeRockGeometry(2, 3.6), makeRockGeometry(3, 5)];
   const rocks = rockGeos.map((g) => { const m = new THREE.InstancedMesh(g, vc, CAP); m.castShadow = true; return m; });
-  root.add(grass, dirt, ...rocks);
+  root.add(grass, path, dirt, ...rocks);
 
   // Feature dressing
   const swampGeo = new THREE.CircleGeometry(0.75, 10).rotateX(-Math.PI / 2);
@@ -86,16 +90,19 @@ export function buildIsland(scene) {
     new THREE.OctahedronGeometry(0.2, 0).scale(1, 2, 1).rotateZ(0.5).translate(0.3, 0.3, 0.1),
     new THREE.OctahedronGeometry(0.18, 0).scale(1, 2, 1).rotateZ(-0.6).translate(-0.28, 0.28, -0.15),
   ]);
-  const vein = new THREE.InstancedMesh(veinGeo, new THREE.MeshStandardMaterial({ color: '#ffe7a3', emissive: '#ffb43a', emissiveIntensity: 2.2, flatShading: true, roughness: 0.2 }), CAP);
+  void veinGeo;
+  const vein = new THREE.InstancedMesh(geometry('detail-crystal'), mats.vein, CAP * 3);
   const windGeo = new THREE.TorusGeometry(0.6, 0.05, 4, 20, Math.PI * 1.3).rotateX(-Math.PI / 2);
   const wind = new THREE.InstancedMesh(windGeo, new THREE.MeshBasicMaterial({ color: '#e8fbff', transparent: true, opacity: 0.8, depthWrite: false }), CAP * 2);
-  const treeGeos = [makeTreeGeometry('round'), makeTreeGeometry('pine')];
-  const trees = treeGeos.map((g) => { const m = new THREE.InstancedMesh(g, vc, CAP * 2); m.castShadow = true; m.receiveShadow = true; return m; });
+  const treeGeos = [geometry('detail-tree'), geometry('detail-tree-large')];
+  const trees = treeGeos.map((g) => { const m = new THREE.InstancedMesh(g, mats.td, CAP * 3); m.castShadow = true; m.receiveShadow = true; return m; });
+  const stones = new THREE.InstancedMesh(geometry('detail-rocks'), mats.td, CAP);
+  stones.castShadow = true; stones.receiveShadow = true;
   const blade = new THREE.ConeGeometry(0.06, 0.45, 3).translate(0, 0.22, 0);
   const tuftGeo = mergeGeometries([blade.clone().rotateZ(0.25), blade.clone().rotateZ(-0.25).translate(0.08, 0, 0), blade.clone().translate(0.04, 0.04, 0.06)]);
   const tufts = new THREE.InstancedMesh(tuftGeo, new THREE.MeshStandardMaterial({ color: '#4f9a3a', flatShading: true }), CAP * 5);
   const flowers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.09, 0), new THREE.MeshStandardMaterial({ color: '#ffffff', flatShading: true, emissive: '#222', roughness: 0.6 }), CAP * 2);
-  root.add(swamp, vein, wind, ...trees, tufts, flowers);
+  root.add(swamp, vein, wind, ...trees, stones, tufts, flowers);
 
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), eul = new THREE.Euler();
   const col = new THREE.Color();
@@ -107,8 +114,9 @@ export function buildIsland(scene) {
 
   function rebuild(now) {
     const b = boardRef;
-    const counts = { grass: 0, rock: [0, 0, 0], swamp: 0, vein: 0, wind: 0, tree: [0, 0], tuft: 0, flower: 0 };
+    const counts = { grass: 0, path: 0, rock: [0, 0, 0], swamp: 0, vein: 0, wind: 0, tree: [0, 0], tuft: 0, flower: 0, stone: 0 };
     animating = false;
+    const onRoute = new Set((b.route || []).map((p) => b.idx(p.c, p.r)));
     for (let r = 0; r < GRID_H; r++) for (let c = 0; c < GRID_W; c++) {
       const i = b.idx(c, r);
       if (!b.land[i]) continue;
@@ -121,22 +129,28 @@ export function buildIsland(scene) {
       const y = rise + bob;
       const f = b.feat[i];
       m4.makeTranslation(x, y, z);
-      grass.setMatrixAt(counts.grass, m4);
-      col.set(f === 'swamp' ? '#6f8a4a' : f === 'wind' ? '#9fd58a' : f === 'vein' ? '#a9c76a' : (c + r) % 2 ? '#79c157' : '#71b84f');
-      grass.setColorAt(counts.grass, col);
-      dirt.setMatrixAt(counts.grass, m4);
-      counts.grass++;
+      const road = onRoute.has(i);
+      col.set(f === 'swamp' ? '#b9c99a' : f === 'wind' ? '#e4fbff' : f === 'vein' ? '#efe2ff' : (c + r) % 2 ? '#ffffff' : '#eef6ea');
+      if (road) {
+        path.setMatrixAt(counts.path, m4);
+        path.setColorAt(counts.path++, col);
+      } else {
+        grass.setMatrixAt(counts.grass, m4);
+        grass.setColorAt(counts.grass++, col);
+      }
+      dirt.setMatrixAt(counts.grass + counts.path - 1, m4);
       const v = Math.floor(cellRand(i, 1) * 3);
       q.setFromEuler(eul.set(0, Math.floor(cellRand(i, 2) * 6) * (Math.PI / 3), 0));
       sc.set(1, 0.8 + cellRand(i, 3) * 0.5, 1);
       rocks[v].setMatrixAt(counts.rock[v]++, m4.compose(pv.set(x, y, z), q, sc));
 
       if (f === 'forest') {
-        for (let t = 0; t < 2; t++) {
-          const kind = Math.floor(cellRand(i, 10 + t) * 2);
+        const spots = [[-0.45, 0.4], [0.5, -0.3], [0.35, 0.55]];
+        for (let t = 0; t < 3; t++) {
+          const kind = t === 0 || cellRand(i, 10 + t) < 0.45 ? 1 : 0;
           q.setFromEuler(eul.set(0, cellRand(i, 12 + t) * 6.28, 0));
-          sc.setScalar(0.75 + cellRand(i, 14 + t) * 0.35);
-          pv.set(x + (t ? 0.45 : -0.4) + (cellRand(i, 16) - 0.5) * 0.3, y, z + (t ? -0.35 : 0.4));
+          sc.setScalar((kind ? 2.9 : 2.6) * (0.85 + cellRand(i, 14 + t) * 0.3));
+          pv.set(x + spots[t][0] + (cellRand(i, 16 + t) - 0.5) * 0.25, y, z + spots[t][1] + (cellRand(i, 19 + t) - 0.5) * 0.25);
           trees[kind].setMatrixAt(counts.tree[kind]++, m4.compose(pv, q, sc));
         }
       } else if (f === 'swamp') {
@@ -145,16 +159,23 @@ export function buildIsland(scene) {
           swamp.setMatrixAt(counts.swamp++, m4.compose(pv.set(x + (t ? 0.45 : -0.2), y + 0.012 + t * 0.002, z + (t ? -0.45 : 0.15)), q.identity(), sc));
         }
       } else if (f === 'vein') {
-        q.setFromEuler(eul.set(0, cellRand(i, 20) * 6, 0));
-        vein.setMatrixAt(counts.vein++, m4.compose(pv.set(x + 0.55, y, z - 0.5), q, sc.setScalar(1)));
+        for (const [dx, dz, k] of [[0.6, -0.55, 3], [0.25, -0.75, 2.2], [0.78, -0.2, 2]]) {
+          q.setFromEuler(eul.set((cellRand(i, 21) - 0.5) * 0.4, cellRand(i, 20 + k) * 6, (cellRand(i, 22) - 0.5) * 0.4));
+          vein.setMatrixAt(counts.vein++, m4.compose(pv.set(x + dx, y, z + dz), q, sc.setScalar(k)));
+        }
       } else if (f === 'wind') {
         for (let t = 0; t < 2; t++) {
           sc.setScalar(t ? 0.6 : 1);
           wind.setMatrixAt(counts.wind++, m4.compose(pv.set(x, y + 0.2 + t * 0.25, z), q.setFromEuler(eul.set(0, t * 2, 0)), sc));
         }
       }
-      if (f !== 'forest' && !b.isSpecial(c, r)) {
-        for (let t = 0; t < 4; t++) {
+      if (f !== 'forest' && !b.isSpecial(c, r) && !road) {
+        if (!f && cellRand(i, 60) < 0.14) {
+          const ex = (cellRand(i, 61) < 0.5 ? -1 : 1) * 0.65, ez = (cellRand(i, 62) - 0.5) * 1.3;
+          q.setFromEuler(eul.set(0, cellRand(i, 63) * 6, 0));
+          stones.setMatrixAt(counts.stone++, m4.compose(pv.set(x + ex, y, z + ez), q, sc.setScalar(1.6 + cellRand(i, 64) * 0.8)));
+        }
+        for (let t = 0; t < 2; t++) {
           const a = cellRand(i, 30 + t), d = cellRand(i, 40 + t);
           // Keep tufts toward tile edges so towers and enemies stand on clear ground.
           const ex = (a - 0.5) * 1.8, ez = (d - 0.5) * 1.8;
@@ -171,7 +192,13 @@ export function buildIsland(scene) {
         }
       }
     }
-    grass.count = dirt.count = counts.grass;
+    grass.count = counts.grass;
+    path.count = counts.path;
+    dirt.count = counts.grass + counts.path;
+    stones.count = counts.stone;
+    stones.instanceMatrix.needsUpdate = true;
+    path.instanceMatrix.needsUpdate = true;
+    if (path.instanceColor) path.instanceColor.needsUpdate = true;
     rocks.forEach((m, k) => { m.count = counts.rock[k]; m.instanceMatrix.needsUpdate = true; });
     trees.forEach((m, k) => { m.count = counts.tree[k]; m.instanceMatrix.needsUpdate = true; });
     swamp.count = counts.swamp; vein.count = counts.vein; wind.count = counts.wind;
@@ -179,7 +206,7 @@ export function buildIsland(scene) {
     for (const m of [grass, dirt, swamp, vein, wind, tufts, flowers]) m.instanceMatrix.needsUpdate = true;
     if (grass.instanceColor) grass.instanceColor.needsUpdate = true;
     if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
-    for (const m of [grass, dirt, ...rocks, ...trees, swamp, vein, wind, tufts, flowers]) m.computeBoundingSphere();
+    for (const m of [grass, path, dirt, stones, ...rocks, ...trees, swamp, vein, wind, tufts, flowers]) m.computeBoundingSphere();
   }
 
   function syncBoard(board, now) {

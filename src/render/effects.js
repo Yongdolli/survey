@@ -1,5 +1,6 @@
 // Visual effects: particles, rings, lightning, projectile meshes, floating text.
 import * as THREE from 'three';
+import { geometry, mats } from './assets.js';
 
 class Particles {
   constructor(scene, capacity, additive) {
@@ -144,10 +145,10 @@ export function createEffects(scene, camera, renderer, overlay) {
 
   // ---- Projectile meshes ----
   const projMeshes = new Map();
-  const arrowGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.8, 4).rotateX(Math.PI / 2);
-  const arrowMat = new THREE.MeshStandardMaterial({ color: '#5a3b22', emissive: '#ffcf7a', emissiveIntensity: 0.4 });
-  const shellGeo = new THREE.SphereGeometry(0.22, 8, 6);
-  const shellMat = new THREE.MeshStandardMaterial({ color: '#2b2b30', metalness: 0.5, roughness: 0.4, emissive: '#ff7b2b', emissiveIntensity: 0.3 });
+  const arrowGeo = geometry('weapon-ammo-arrow').clone().scale(1.4, 1.4, 1.4);
+  const arrowMat = mats.td;
+  const shellGeo = geometry('weapon-ammo-cannonball').clone().scale(1.7, 1.7, 1.7);
+  const shellMat = mats.td;
   function addProjectile(p) {
     const m = new THREE.Mesh(p.kind === 'arrow' ? arrowGeo : shellGeo, p.kind === 'arrow' ? arrowMat : shellMat);
     m.castShadow = true;

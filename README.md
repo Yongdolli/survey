@@ -62,10 +62,20 @@ npm run balance
   - `sim.js` 시뮬레이션
 - `src/render/` Three.js 화면
   - `island.js` 섬 타일(조각이 붙을 때 솟아오르는 연출 포함), 하늘, 구름, 포털, 수정
-  - `models.js` 포탑과 적 모델 (외부 3D 에셋으로 바꿀 때 이 파일만 고치면 됩니다)
+  - `assets.js` Kenney 모델 불러오기 (빌드에 함께 들어가서 한 파일로 배포됩니다)
+  - `models.js` 포탑(키트 조각을 쌓아 만듦)과 적 모델
   - `effects.js` 파티클, 번개, 유성, 떠오르는 글자
   - `view.js` 게임 상태를 화면에 반영
 - `src/ui/hud.js` 화면 UI
 - `src/audio.js` 코드로 합성한 효과음과 배경음악
 
-모든 모델과 소리는 코드로 만들어서 외부 파일이 없습니다.
+## 에셋
+- 포탑, 섬 타일, 나무·바위·수정, 화살과 포탄: [Kenney Tower Defense Kit](https://kenney.nl/assets/tower-defense-kit) (CC0)
+- 고블린, 강철 골렘, 약탈자 대장, 그림자 왕: [Kenney Mini Characters](https://kenney.nl/assets/mini-characters) (CC0)
+- 늑대, 박쥐, 수정, 포털, 구름, 효과와 소리는 코드로 만들었습니다.
+
+게임에 쓰는 모델만 `src/assets/kenney/`에 들어 있습니다. 팩을 새로 받았을 때는 압축을 푼 폴더 두 개를 넘겨 다시 만들 수 있어요.
+```bash
+node tools/prepare-assets.mjs <tower-defense-kit 폴더> <mini-characters 폴더>
+```
+이 스크립트는 쓰는 모델만 골라 복사하고, 텍스처를 떼어 내고(팩마다 colormap 하나를 공유), 캐릭터 애니메이션을 걷기·달리기·대기·쓰러지기만 남깁니다.
