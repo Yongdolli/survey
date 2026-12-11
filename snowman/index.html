@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>녹지 마, 눈사람!</title>
+<meta name="claude:search" content="A 3D puzzle adventure game where a small snowman must reach its igloo by walking only in shade. The player turns the sun across the sky with a dial, so every shadow in a toy-like floating town swings around in real time; shade freezes water into bridges, sunlight opens solar gates, and melting smaller lets the snowman squeeze through holes. Ten levels with three stars each, keyboard and touch controls, in Korean.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
+</head>
+<body>
+<div id="sky"></div>
+<canvas id="game"></canvas>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-flake" viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"><path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7"/><path d="M9 3.8l3 2.4 3-2.4M9 20.2l3-2.4 3 2.4M3.2 10.4l3.6-1.2-.7-3.7M20.8 13.6l-3.6 1.2.7 3.7M3.2 13.6l3.6 1.2-.7 3.7M20.8 10.4l-3.6-1.2.7-3.7"/></g></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v5h-5"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><g fill="currentColor"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></g></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path fill="currentColor" d="M4 9h4l5-4v14l-5-4H4z"/><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path fill="currentColor" d="M4 9h4l5-4v14l-5-4H4z"/><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2.4"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></symbol>
+  </defs>
+</svg>
+
+<!-- in-game HUD -->
+<div id="hud" class="hidden">
+  <div class="card level-card">
+    <div class="lv"><span id="lv-num">1</span><b id="lv-name">첫 산책</b></div>
+    <div class="flakes" id="flakes"></div>
+    <div class="meter" id="meter">
+      <div class="meter-label"><span>남은 눈</span><b id="hp-num">100%</b></div>
+      <div class="bar"><i id="hp-bar"></i><span class="hole-mark" id="hole-mark" title="구멍을 지날 수 있는 크기"></span></div>
+      <div class="melt-warn" id="melt-warn">녹는 중!</div>
+    </div>
+  </div>
+
+  <div class="dial-wrap" id="dial-wrap">
+    <button class="dial-btn" id="sun-left" aria-label="해를 왼쪽으로 (저녁 쪽)"><svg><use href="#i-left"/></svg><kbd>Q</kbd></button>
+    <div class="dial" id="dial">
+      <svg viewBox="0 0 220 120" id="dial-svg">
+        <path d="M14 110 A96 96 0 0 1 206 110" class="dial-track"/>
+        <path d="M14 110 A96 96 0 0 1 206 110" class="dial-range" id="dial-range"/>
+        <text x="200" y="118" class="dial-cap" text-anchor="middle">동</text>
+        <text x="20" y="118" class="dial-cap" text-anchor="middle">서</text>
+        <g id="dial-sun">
+          <circle r="17" class="sun-halo"/>
+          <circle r="11" class="sun-core"/>
+        </g>
+      </svg>
+      <div class="dial-time"><b id="clock">오전 9:00</b><span id="dial-mode">해 돌리기</span></div>
+    </div>
+    <button class="dial-btn" id="sun-right" aria-label="해를 오른쪽으로 (아침 쪽)"><svg><use href="#i-right"/></svg><kbd>E</kbd></button>
+  </div>
+
+  <div class="tools">
+    <button class="icon-btn" id="btn-restart" aria-label="다시 하기 (R)"><svg><use href="#i-redo"/></svg></button>
+    <button class="icon-btn" id="btn-sound" aria-label="소리 켜고 끄기"><svg><use href="#i-sound" id="sound-use"/></svg></button>
+    <button class="icon-btn" id="btn-menu" aria-label="단계 고르기 (Esc)"><svg><use href="#i-grid"/></svg></button>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <div class="stick" id="stick"><i></i></div>
+</div>
+
+<!-- title and level select -->
+<div id="menu" class="overlay">
+  <div class="menu-card">
+    <div class="logo">
+      <svg class="logo-art" viewBox="0 0 120 120" aria-hidden="true">
+        <circle cx="92" cy="26" r="16" fill="#ffc54d"/>
+        <g stroke="#ffc54d" stroke-width="4" stroke-linecap="round"><path d="M92 2v6M92 44v6M68 26h6M110 26h6M75 9l4 4M105 39l4 4M75 43l4-4M105 13l4-4"/></g>
+        <ellipse cx="50" cy="110" rx="38" ry="7" fill="#23324a" opacity=".14"/>
+        <circle cx="50" cy="86" r="24" fill="#fff" stroke="#23324a" stroke-width="3"/>
+        <circle cx="50" cy="52" r="17" fill="#fff" stroke="#23324a" stroke-width="3"/>
+        <circle cx="44" cy="49" r="2.6" fill="#23324a"/><circle cx="56" cy="49" r="2.6" fill="#23324a"/>
+        <path d="M50 54l13 3-13 2z" fill="#ff8a2a"/>
+        <path d="M33 66c10 5 24 5 34 0l-2 7c-9 3-21 3-30 0z" fill="#ff5a5f"/>
+        <path d="M35 40a15 15 0 0 1 30 0z" fill="#4f8ff7"/><circle cx="50" cy="24" r="5" fill="#fff" stroke="#23324a" stroke-width="2"/>
+        <path d="M64 82c3 6 3 12 0 17" stroke="#8fd4ff" stroke-width="3" fill="none" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <h1>녹지 마, 눈사람!</h1>
+        <p class="sub">해를 직접 움직여 그림자를 만들고,<br>그늘로만 걸어서 이글루까지 데려다주세요.</p>
+      </div>
+    </div>
+    <button class="big-btn" id="btn-play">시작하기</button>
+    <div class="levels" id="levels"></div>
+    <p class="help"><span><kbd>WASD</kbd> 이동</span><span><kbd>Q</kbd><kbd>E</kbd> 해 돌리기</span><span><kbd>R</kbd> 다시</span><span><kbd>Esc</kbd> 메뉴</span></p>
+    <p class="help touch-help">화면을 끌어서 걷고, 해 다이얼의 해를 끌어서 돌리세요.</p>
+    <div class="menu-foot">
+      <span id="total-stars"></span>
+      <label class="check"><input type="checkbox" id="opt-quality"> 부드러운 그림자</label>
+      <button class="link-btn" id="btn-reset">기록 지우기</button>
+    </div>
+  </div>
+</div>
+
+<!-- result -->
+<div id="result" class="overlay hidden">
+  <div class="result-card">
+    <h2 id="res-title">이글루 도착!</h2>
+    <div class="stars" id="res-stars"></div>
+    <ul class="res-goals" id="res-goals"></ul>
+    <p class="res-msg" id="res-msg"></p>
+    <div class="res-btns">
+      <button class="big-btn ghost" id="res-retry">다시 <kbd>R</kbd></button>
+      <button class="big-btn" id="res-next">다음 단계 <kbd>Enter</kbd></button>
+    </div>
+  </div>
+</div>
+
+<div id="confirm" class="overlay hidden">
+  <div class="result-card small">
+    <h2>기록을 지울까요?</h2>
+    <p class="res-msg">모든 별과 기록이 사라져요.</p>
+    <div class="res-btns">
+      <button class="big-btn ghost" id="confirm-no">그대로 두기</button>
+      <button class="big-btn danger" id="confirm-yes">지우기</button>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
