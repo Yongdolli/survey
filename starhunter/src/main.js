@@ -15,6 +15,7 @@ const touch = matchMedia('(pointer: coarse)').matches;
 if (touch) document.body.classList.add('touch');
 
 let stage, view, hud, numbers, game = null;
+let preview = 'ria';
 let mode = 'loading'; // home | play | cards | shop | pause | door | result
 const meta = load();
 let hitstop = 0, cardDelay = 0, endTimer = 0, dashQueued = false, tipsShown = {};
@@ -139,7 +140,7 @@ function pump(events) {
       case 'charge': sfx('charge'); break;
       case 'revive': sfx('levelup'); hud.toast('되살아났다!', '두 번째 기회'); break;
       case 'dead': sfx('dead'); setTrack(null); endTimer = 1.8; break;
-      case 'victory': sfx('victory'); setTrack('calm'); hud.toast('탑 정복!', '별을 삼킨 기사를 물리쳤어요'); endTimer = 3; break;
+      case 'victory': sfx('victory'); setTrack('calm'); hud.toast('탑 정복', '별을 삼킨 기사를 물리쳤어요', 'shine'); endTimer = 3; break;
       case 'door': break;
     }
   }
@@ -155,10 +156,11 @@ function tip(id, html, ms) {
 function onRoom() {
   const g = game;
   const rest = ['treasure', 'spring', 'shop'].includes(g.kind);
+  document.body.dataset.ch = g.chapter;
   setTrack(g.kind === 'boss' ? 'boss' : rest ? 'calm' : ['forest', 'canyon', 'frost'][g.chapter]);
   if (g.room === 0 && g.chapter > 0) hud.toast(CHAPTERS[g.chapter].name, `${g.chapter + 1}장`);
   else if (g.kind === 'elite') hud.toast('정예 출현!', '이기면 희귀 스킬 하나 더', '');
-  else if (g.kind === 'treasure') hud.toast('보물 방', '상자를 열어 봐요');
+  else if (g.kind === 'treasure') hud.toast('보물 방', '상자를 열어 봐요', 'shine');
   else if (g.kind === 'shop') hud.toast('상점', '상인에게 다가가요');
   else if (g.kind === 'spring') hud.toast('샘', '샘물에 들어가면 회복');
 }
@@ -175,6 +177,7 @@ function newGame(heroId, demo = false) {
   if (demo) { game.enemies = []; game.pending = []; game.p.face = 0.35; game.p.iframes = 0; }
   view.setGame(game);
   game.events.length = 0;
+  document.body.dataset.ch = game.chapter;
 }
 
 function goHome() {
@@ -182,6 +185,7 @@ function goHome() {
   hideAll();
   $('home').classList.remove('hidden');
   hud.show(false);
+  preview = meta.hero;
   newGame(meta.hero, true);
   stage.zoom = 0.4; stage.menuK = 1;
   setTrack('calm');
@@ -191,19 +195,21 @@ function goHome() {
 function renderHome() {
   $('coins').textContent = meta.coins;
   $('best').textContent = meta.best.room ? `최고 기록: ${Math.ceil(meta.best.room / ROOMS_PER_CHAPTER)}장 ${((meta.best.room - 1) % ROOMS_PER_CHAPTER) + 1}번 방${meta.best.wins ? ` · 정복 ${meta.best.wins}회` : ''}` : '세 개의 층, 서른 개의 방. 끝까지 올라가 봐요!';
-  renderHeroes(meta, (id) => {
+  renderHeroes(meta, preview, (id) => {
     sfx('click');
-    meta.hero = id; save(meta);
-    newGame(id, true);
-    renderHome();
-  }, (id) => {
-    const h = HEROES.find((q) => q.id === id);
-    if (meta.coins < h.cost) { sfx('nope'); return; }
-    meta.coins -= h.cost; meta.heroes.push(id); meta.hero = id; save(meta);
-    sfx('chest');
+    preview = id;
+    if (meta.heroes.includes(id)) { meta.hero = id; save(meta); }
     newGame(id, true);
     renderHome();
   });
+}
+
+function buyHero(id) {
+  const h = HEROES.find((q) => q.id === id);
+  if (meta.coins < h.cost) { sfx('nope'); return; }
+  meta.coins -= h.cost; meta.heroes.push(id); meta.hero = id; save(meta);
+  sfx('chest');
+  renderHome();
 }
 
 function hideAll() {
@@ -246,7 +252,7 @@ function openCards() {
       hideCards();
       mode = 'play';
       cardDelay = 0.25;
-      if (sk.rarity === 'fusion') hud.toast(sk.name, '융합 완성!');
+      if (sk.rarity === 'fusion') hud.toast(sk.name, '융합 완성', 'shine');
     },
     onReroll: () => {
       if (g.rerolls <= 0) return;
@@ -305,7 +311,7 @@ function endRun() {
 }
 
 // buttons
-$('startBtn').onclick = startRun;
+$('startBtn').onclick = () => { const b = $('startBtn').dataset.buy; if (b) buyHero(b); else startRun(); };
 $('pauseBtn').onclick = () => { sfx('click'); openPause(); };
 $('resumeBtn').onclick = () => { sfx('click'); closePause(); };
 $('quitBtn').onclick = () => { sfx('click'); $('pause').classList.add('hidden'); game.state = 'dead'; endRun(); };

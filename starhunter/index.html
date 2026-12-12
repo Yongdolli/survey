@@ -4,10 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>별사냥꾼</title>
+  <meta name="claude:search" content="별사냥꾼은 방을 하나씩 깨며 탑을 오르는 3D 액션 로그라이트 게임이에요. 움직이면 피하고 멈추면 자동으로 쏘며, 레벨업마다 스킬 카드를 골라 조합하고 보스를 물리쳐요. 숲, 노을 협곡, 눈 덮인 성채를 지나는 밝은 3D 화면에 반투명 유리 패널 UI가 얹혀 있어요. 궁수의 전설 같은 탑다운 슈터 장르예요." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gothic+A1:wght@500;700;800;900&family=Rajdhani:wght@600;700&display=swap" />
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
   <canvas id="c"></canvas>
+  <div id="grade"></div>
   <div id="nums"></div>
   <div id="labels"></div>
   <div id="vignette"></div>
@@ -15,10 +20,10 @@
   <div id="hud" class="hidden">
     <div class="top">
       <div class="hpbox">
-        <div class="lv"><small>Lv</small><b id="lv">1</b></div>
+        <div class="lv"><b id="lv">1</b></div>
         <div class="bars">
-          <div class="hp"><i id="hpLag"></i><i id="hpFill"></i><span id="hpText">600</span></div>
-          <div class="xp"><i id="xpFill"></i></div>
+          <div class="hp"><i id="hpLag"></i><i id="hpFill"></i></div>
+          <div class="hprow"><span id="hpText">600</span><div class="xp"><i id="xpFill"></i></div></div>
         </div>
       </div>
       <div class="stage">
@@ -27,7 +32,7 @@
       </div>
       <div class="right">
         <div class="gold"><span class="g-ico"></span><b id="gold">0</b></div>
-        <button id="pauseBtn" class="round" aria-label="일시정지"></button>
+        <button id="pauseBtn" class="iconbtn" aria-label="일시정지"></button>
       </div>
     </div>
     <div id="boss" class="boss hidden">
@@ -51,27 +56,32 @@
 
   <div id="home" class="screen hidden">
     <div class="home-top">
-      <div class="coins"><span class="g-ico"></span><b id="coins">0</b></div>
-      <button id="settingsBtn" class="pill">설정</button>
+      <div class="chip"><span class="g-ico"></span><b id="coins">0</b></div>
+      <button id="settingsBtn" class="iconbtn" aria-label="설정"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
     </div>
-    <div class="title">
-      <h1>별사냥꾼</h1>
-      <p>움직이면 피하고, 멈추면 쏜다. 구르고 바로 멈추면 <b>집중 사격!</b></p>
+    <div class="home-main">
+      <div class="brand">
+        <h1>별사냥꾼</h1>
+        <p>움직이면 피하고, 멈추면 쏜다.<br />구르고 바로 멈추면 <b>집중 사격</b>.</p>
+      </div>
+      <div class="hero-info" id="heroInfo"></div>
     </div>
-    <div class="heroes" id="heroes"></div>
-    <div class="home-actions">
-      <button id="talentBtn" class="pill big">재능 강화</button>
-      <button id="startBtn" class="cta">출발!</button>
+    <div class="home-bottom">
+      <div class="heroes" id="heroes"></div>
+      <div class="actions">
+        <button id="talentBtn" class="btn ghost">재능 강화</button>
+        <button id="startBtn" class="btn cta">출발</button>
+      </div>
       <div class="best" id="best"></div>
     </div>
   </div>
 
-  <div id="cards" class="modal hidden">
+  <div id="cards" class="modal clear hidden">
     <div class="modal-in cards-in">
-      <h2 id="cardsTitle">레벨 업!</h2>
+      <h2 id="cardsTitle">레벨 업</h2>
       <p id="cardsSub" class="sub">스킬 하나를 골라요</p>
       <div class="cardrow" id="cardrow"></div>
-      <button id="rerollBtn" class="pill">다시 뽑기 <b id="rerollN"></b></button>
+      <button id="rerollBtn" class="btn ghost small">다시 뽑기 <b id="rerollN"></b></button>
     </div>
   </div>
 
@@ -80,20 +90,20 @@
       <h2>떠돌이 상점</h2>
       <p class="sub">가진 골드 <span class="g-ico"></span><b id="shopGold">0</b></p>
       <div class="shoprow" id="shoprow"></div>
-      <button id="shopClose" class="pill big">떠나기</button>
+      <button id="shopClose" class="btn ghost">떠나기</button>
     </div>
   </div>
 
   <div id="pause" class="modal hidden">
     <div class="modal-in">
-      <h2>잠깐 쉬기</h2>
+      <h2>일시정지</h2>
       <div class="stats" id="pauseStats"></div>
       <h3>모은 스킬</h3>
       <div class="owned" id="owned"></div>
       <div class="btnrow">
-        <button id="resumeBtn" class="cta small">계속하기</button>
-        <button id="pauseSettings" class="pill">설정</button>
-        <button id="quitBtn" class="pill danger">포기하기</button>
+        <button id="resumeBtn" class="btn cta small">계속하기</button>
+        <button id="pauseSettings" class="btn ghost small">설정</button>
+        <button id="quitBtn" class="btn ghost small danger">포기하기</button>
       </div>
     </div>
   </div>
@@ -103,18 +113,18 @@
       <h2>설정</h2>
       <label class="row">음악 <input type="range" id="setMusic" min="0" max="1" step="0.05" /></label>
       <label class="row">효과음 <input type="range" id="setSfx" min="0" max="1" step="0.05" /></label>
-      <label class="row">피해 숫자 <input type="checkbox" id="setNumbers" /></label>
-      <label class="row">화면 흔들림 <input type="checkbox" id="setShake" /></label>
+      <label class="row">피해 숫자 <input type="checkbox" id="setNumbers" class="switch" /></label>
+      <label class="row">화면 흔들림 <input type="checkbox" id="setShake" class="switch" /></label>
       <div class="row">그래픽
         <div class="seg" id="setQuality"><button data-q="low">낮음</button><button data-q="mid">보통</button><button data-q="high">높음</button></div>
       </div>
       <div class="help">
         <b>조작</b><br />
-        이동: WASD / 방향키 · 휴대폰은 화면을 끌어서<br />
-        구르기: Space / Shift · 휴대폰은 오른쪽 아래 버튼<br />
+        이동: WASD, 방향키 · 휴대폰은 화면을 끌어서<br />
+        구르기: Space, Shift · 휴대폰은 오른쪽 아래 버튼<br />
         일시정지: Esc · 스킬 고르기: 1 2 3
       </div>
-      <button id="settingsClose" class="cta small">닫기</button>
+      <button id="settingsClose" class="btn cta small">닫기</button>
     </div>
   </div>
 
@@ -123,7 +133,7 @@
       <h2>재능 강화</h2>
       <p class="sub">코인으로 영구히 강해져요 · 가진 코인 <span class="g-ico"></span><b id="talentCoins">0</b></p>
       <div class="talentrow" id="talentrow"></div>
-      <button id="talentClose" class="cta small">닫기</button>
+      <button id="talentClose" class="btn cta small">닫기</button>
     </div>
   </div>
 
@@ -135,13 +145,13 @@
       <div class="earned" id="earned"></div>
       <div class="owned" id="resultSkills"></div>
       <div class="btnrow">
-        <button id="againBtn" class="cta small">다시 도전</button>
-        <button id="homeBtn" class="pill">처음으로</button>
+        <button id="againBtn" class="btn cta small">다시 도전</button>
+        <button id="homeBtn" class="btn ghost small">처음으로</button>
       </div>
     </div>
   </div>
 
-  <div id="loading"><div class="spinner"></div><p>별을 모으는 중…</p></div>
+  <div id="loading"><h1>별사냥꾼</h1><div class="loadbar"><i></i></div></div>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

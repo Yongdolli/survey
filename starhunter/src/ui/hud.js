@@ -49,7 +49,7 @@ export function createHud() {
     hpLag += (hp - hpLag) * Math.min(1, dt * (hpLag > hp ? 2.5 : 20));
     el.hpFill.style.transform = `scaleX(${hp})`;
     el.hpLag.style.transform = `scaleX(${hpLag})`;
-    el.hpText.textContent = `${Math.ceil(p.hp)} / ${s.maxHp}`;
+    el.hpText.textContent = `${Math.ceil(p.hp)}`;
     el.xpFill.style.transform = `scaleX(${Math.min(1, g.xp / g.xpNext)})`;
     el.lv.textContent = g.level;
     el.gold.textContent = g.gold;
@@ -103,7 +103,7 @@ export function createHud() {
         el.labels.appendChild(d);
         doorEls.set(L.kind, d);
       }
-      d.style.transform = `translate(${L.x.toFixed(0)}px, ${Math.max(L.y, 118).toFixed(0)}px) translate(-50%, -100%)`;
+      d.style.transform = `translate(${L.x.toFixed(0)}px, ${Math.max(L.y, 132).toFixed(0)}px) translate(-50%, -100%)`;
       d.style.left = '0'; d.style.top = '0';
     }
     for (const [k, d] of doorEls) if (!labels.some((L) => L.kind === k)) { d.remove(); doorEls.delete(k); }
@@ -205,28 +205,33 @@ export function statsHtml(rows) {
 }
 
 // ---------------------------------------------------------- home
-export function renderHeroes(meta, onSelect, onBuy) {
-  const max = { hp: 700, atk: 75, aps: 3.5, speed: 4.5 };
+export function renderHeroes(meta, preview, onSelect) {
+  const max = { hp: 700, speed: 4.5 };
   $('heroes').innerHTML = HEROES.map((h) => {
     const owned = meta.heroes.includes(h.id);
-    const dps = h.base.atk * h.base.aps;
-    return `<button class="hero ${meta.hero === h.id ? 'sel' : ''}" style="--c:${h.color}" data-id="${h.id}">
-      <h3>${h.name}</h3><div class="role">${h.role}</div><p>${h.desc}</p>
-      <div class="st">
-        <span>체력</span><i style="--v:${(h.base.hp / max.hp) * 100}%"></i>
-        <span>화력</span><i style="--v:${Math.min(100, (dps / 120) * 100)}%"></i>
-        <span>속도</span><i style="--v:${(h.base.speed / max.speed) * 100}%"></i>
-      </div>
-      ${owned ? '' : `<div class="lock">${GLYPH.lock}<span class="buy ${meta.coins < h.cost ? 'no' : ''}" data-buy="${h.id}">${coin}${h.cost}</span></div>`}
+    return `<button class="hero ${preview === h.id ? 'sel' : ''} ${owned ? '' : 'locked'}" style="--c:${h.color}" data-id="${h.id}" aria-pressed="${preview === h.id}">
+      <h3>${h.name}</h3><div class="role">${h.role}</div>${owned ? '' : `<span class="lock">${GLYPH.lock}</span>`}
     </button>`;
   }).join('');
-  $('heroes').querySelectorAll('.hero').forEach((b) => {
-    b.onclick = (ev) => {
-      const id = b.dataset.id;
-      if (!meta.heroes.includes(id)) { onBuy(id); return; }
-      onSelect(id);
-    };
-  });
+  $('heroes').querySelectorAll('.hero').forEach((b) => { b.onclick = () => onSelect(b.dataset.id); });
+  const h = HEROES.find((q) => q.id === preview);
+  const owned = meta.heroes.includes(h.id);
+  const dps = h.base.atk * h.base.aps;
+  const info = $('heroInfo');
+  info.style.setProperty('--c', h.color);
+  info.innerHTML = `<div class="hn"><h2>${h.name}</h2><span class="role">${h.role}</span></div>
+    <p>${h.desc}</p>
+    <div class="st">
+      <span>체력</span><i style="--v:${(h.base.hp / max.hp) * 100}%"></i><em>${h.base.hp}</em>
+      <span>화력</span><i style="--v:${Math.min(100, (dps / 120) * 100)}%"></i><em>${Math.round(dps)}</em>
+      <span>속도</span><i style="--v:${(h.base.speed / max.speed) * 100}%"></i><em>${h.base.speed.toFixed(1)}</em>
+    </div>
+    ${owned ? '' : `<div class="buyrow">${GLYPH.lock}<span>${meta.coins < h.cost ? `코인이 ${h.cost - meta.coins}개 더 필요해요` : '아래 버튼으로 데려올 수 있어요'}</span></div>`}`;
+  info.classList.remove('hero-info'); void info.offsetWidth; info.classList.add('hero-info');
+  const start = $('startBtn');
+  start.disabled = !owned && meta.coins < h.cost;
+  start.innerHTML = owned ? '출발' : `${coin}${h.cost} 데려오기`;
+  start.dataset.buy = owned ? '' : h.id;
 }
 
 export function renderTalents(meta, onBuy) {

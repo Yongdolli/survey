@@ -98,19 +98,19 @@ export function createStage(canvas) {
       // how far back the camera sits so the arena width fits
       const fit = narrow ? 13.2 / aspect : aspect < 1.3 ? 15.5 : 17;
       const dist = Math.min(30, Math.max(14, fit)) * api.zoom;
-      const pitch = 0.98; // radians below the horizon
+      const pitch = 0.98 - 0.52 * api.menuK; // radians below the horizon; flatter on the title screen
       let fz = Math.min(narrow ? H - 4.6 : H - 3.4, Math.max(narrow ? 4.2 : 5.2, api.focusZ - (narrow ? 1.6 : 0.6)));
       let tx = api.focusX;
       // on the title screen the camera frames the hero up close
       const m = api.menuK;
-      if (m > 0) { tx = tx + (px - tx) * m; fz = fz + (pz + (narrow ? 0.45 : 0.3) - fz) * m; }
+      if (m > 0) { tx = tx + (px - (narrow ? 0 : 1.2) - tx) * m; fz = fz + (pz + (narrow ? 0.45 : 0.3) - fz) * m; }
       const tz = fz;
       api.shake = Math.max(0, api.shake - dt * 2.6);
       const s = api.shake * api.shake * 0.45;
       const sx = (Math.random() - 0.5) * s, sy = (Math.random() - 0.5) * s;
       api.kick.multiplyScalar(Math.exp(-dt * 12));
       camera.position.set(tx + sx + api.kick.x, Math.sin(pitch) * dist + sy, tz + Math.cos(pitch) * dist + api.kick.z);
-      camera.lookAt(tx + sx * 0.5 + api.kick.x, 0, tz + api.kick.z);
+      camera.lookAt(tx + sx * 0.5 + api.kick.x, 0.75 * api.menuK, tz + api.kick.z);
       scene.fog.near = dist * 0.85 + 4; scene.fog.far = dist * 1.6 + 22;
       sun.position.set(tx - 6, 18, tz + 8);
       sun.target.position.set(tx, 0, tz);

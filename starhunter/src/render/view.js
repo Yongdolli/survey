@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { Arena } from './arena.js';
 import { HeroModel, EnemyModel, glowMat } from './actors.js';
 import { FX, DOT } from './fx.js';
-import { ROOM_TYPES } from '../game/data.js';
+import { ROOM_TYPES, ARENA_W, ARENA_H } from '../game/data.js';
+import { Ambient } from './ambient.js';
 
 const TAU = Math.PI * 2;
 const addMat = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -35,6 +36,8 @@ export function createView(stage, numbers) {
   const { scene, camera } = stage;
   const fx = new FX(scene);
   const arena = new Arena(scene);
+  const ambient = new Ambient(scene, ARENA_W, ARENA_H);
+  let ambientCh = -1;
   const enemyModels = new Map();
   const dying = [];
   let hero = null, game = null;
@@ -300,6 +303,7 @@ export function createView(stage, numbers) {
   // ---------------------------------------------------------- room building
   function buildRoom() {
     stage.setChapter(game.C);
+    if (ambientCh !== game.chapter) { ambientCh = game.chapter; ambient.setChapter(game.chapter); }
     arena.build(game.grid, game.C, game.globalRoom * 7919 + 13);
     for (const [, m] of enemyModels) m.dispose(scene);
     enemyModels.clear();
@@ -443,6 +447,7 @@ export function createView(stage, numbers) {
     time += dt;
     const p = game.p, s = game.s;
     hero.update(game, dt);
+    ambient.update(realDt || dt);
 
     // dash streaks
     if (p.dashT > 0) {
