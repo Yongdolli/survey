@@ -8,7 +8,7 @@ import { Ambient } from './ambient.js';
 
 const TAU = Math.PI * 2;
 const addMat = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false });
-const DEATH = { shroom: '#b06bff', spider: '#a07bd0', wisp: '#ff8a3d', lancer: '#ffc08a', guard: '#c9d3ff', healer: '#7fffb0', sniper: '#ff6b6b', ghost: '#bfe6ff', sprout: '#8fd36a', bat: '#9a6bff', slime: '#53d6a6', slimelet: '#53d6a6', archer: '#ff9a5a', turret: '#c9d3e6', bomber: '#ffb35a', caster: '#c26bff', knight: '#e0e6ff' };
+const DEATH = { shroom: '#b06bff', spider: '#a07bd0', wisp: '#ff8a3d', lancer: '#ffc08a', guard: '#c9d3ff', healer: '#7fffb0', sniper: '#ff6b6b', ghost: '#bfe6ff', golemite: '#d8b0ff', prism: '#e8c8ff', imp: '#ff6a3a', magma: '#ff8a2a', seraph: '#ffe9a0', sprout: '#8fd36a', bat: '#9a6bff', slime: '#53d6a6', slimelet: '#53d6a6', archer: '#ff9a5a', turret: '#c9d3e6', bomber: '#ffb35a', caster: '#c26bff', knight: '#e0e6ff' };
 
 function sprite(color, size, opacity = 1) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: DOT, color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -29,7 +29,7 @@ class Sync {
     }
     for (const [o, m] of this.map) if (!this.seen.has(o)) { this.scene.remove(m); this.map.delete(o); m.userData.onRemove?.(o, m); }
   }
-  clear() { for (const [, m] of this.map) this.scene.remove(m); this.map.clear(); }
+  clear() { for (const [o, m] of this.map) { this.scene.remove(m); m.userData.onRemove?.(o, m); } this.map.clear(); }
 }
 
 export function createView(stage, numbers) {
@@ -117,6 +117,8 @@ export function createView(stage, numbers) {
   // ---------------------------------------------------------- enemy projectiles
   const bulletMat = glowMat('#ff4f7a', 2.4);
   const coreMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+  const fireMat = glowMat('#ff6a1a', 2.6), starBulletMat = glowMat('#ffe08a', 2.6), shardMat = glowMat('#d8b0ff', 2.2);
+  const shardGeo = new THREE.OctahedronGeometry(0.1, 0).scale(0.7, 0.7, 1.8);
   const axeMat = new THREE.MeshStandardMaterial({ color: '#d9dde6', metalness: 0.6, roughness: 0.3, emissive: '#ff6a3a', emissiveIntensity: 0.5 });
   const bullets = new Sync(scene, (b) => {
     const g = new THREE.Group();
@@ -130,6 +132,17 @@ export function createView(stage, numbers) {
     } else if (b.kind === 'wave') {
       const arc = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.06, 6, 12, Math.PI).rotateX(-Math.PI / 2).rotateY(Math.PI / 2), glowMat('#b46bff', 3));
       g.add(arc, sprite('#b46bff', 0.9, 0.7));
+    } else if (b.kind === 'fire') {
+      const outer = new THREE.Mesh(ballGeo, fireMat); outer.scale.setScalar(b.r);
+      const core = new THREE.Mesh(ballGeo, coreMat); core.scale.setScalar(b.r * 0.5);
+      g.add(outer, core, sprite('#ff7a2f', b.r * 6, 0.8));
+    } else if (b.kind === 'star') {
+      const st = new THREE.Mesh(bladeGeo, starBulletMat); st.scale.setScalar(b.r * 4.2);
+      g.add(st, sprite('#ffe9a0', b.r * 5, 0.75));
+      g.userData.spin = true;
+    } else if (b.kind === 'shard') {
+      const m = new THREE.Mesh(shardGeo, shardMat); m.scale.setScalar(b.r * 3);
+      g.add(m, sprite('#d8b0ff', b.r * 4, 0.6));
     } else {
       const outer = new THREE.Mesh(ballGeo, bulletMat); outer.scale.setScalar(b.r);
       const core = new THREE.Mesh(ballGeo, coreMat); core.scale.setScalar(b.r * 0.55);
@@ -139,16 +152,27 @@ export function createView(stage, numbers) {
   }, (b, g, dt) => {
     g.position.set(b.x, 0.55, b.z);
     if (b.kind === 'axe') g.rotation.y = b.spin || 0;
+    else if (g.userData.spin) g.rotation.y += dt * 8;
     else g.rotation.y = Math.atan2(b.vx, b.vz);
   });
 
   // bombs: warning circle on the ground plus a lobbed bomb
   const bombs = new Sync(scene, (m) => {
     const g = new THREE.Group();
-    const edge = new THREE.Mesh(ringGeo, addMat('#ff3b3b', 0.85)); edge.scale.setScalar(m.r); edge.position.y = 0.05;
-    const fill = new THREE.Mesh(discGeo, addMat('#ff3b3b', 0.28)); fill.position.y = 0.04;
+    const wc = m.spike ? m.color : '#ff3b3b';
+    const edge = new THREE.Mesh(ringGeo, addMat(wc, 0.85)); edge.scale.setScalar(m.r); edge.position.y = 0.05;
+    const fill = new THREE.Mesh(discGeo, addMat(wc, 0.28)); fill.position.y = 0.04;
     g.add(edge, fill);
     g.userData.fill = fill; g.userData.edge = edge;
+    if (m.fall) {
+      const rock = new THREE.Group();
+      const r = new THREE.Mesh(rockGeo, new THREE.MeshStandardMaterial({ color: '#4a2a20', emissive: '#ff4a10', emissiveIntensity: 1.2, roughness: 0.8, flatShading: true }));
+      rock.add(r, sprite('#ff7a2f', 1.6, 0.8));
+      rock.scale.setScalar(m.r * 0.5);
+      scene.add(rock);
+      g.userData.rock = rock;
+      g.userData.onRemove = () => scene.remove(rock);
+    }
     if (!m.boss && !m.self) {
       const bomb = new THREE.Mesh(ballGeo, new THREE.MeshStandardMaterial({ color: '#2a2630', roughness: 0.4, emissive: '#ff5a2a', emissiveIntensity: 0 }));
       bomb.scale.setScalar(0.18);
@@ -164,6 +188,13 @@ export function createView(stage, numbers) {
     g.position.set(m.x, 0, m.z);
     g.userData.fill.scale.setScalar(Math.max(0.01, m.r * k));
     g.userData.edge.material.opacity = 0.55 + Math.sin(time * 20) * 0.3 * k;
+    const rock = g.userData.rock;
+    if (rock) {
+      const fk = 1 - k;
+      rock.position.set(m.x + fk * 2, 0.3 + fk * 12, m.z - fk * 1.2);
+      rock.rotation.x += 0.1; rock.rotation.z += 0.07;
+      if (Math.random() < 0.5) fx.sprite('#ff8a3d', rock.position.x, rock.position.y, rock.position.z, { size: 0.6, life: 0.35, grow: -1 });
+    }
     const bomb = g.userData.bomb;
     if (bomb) {
       const fk = Math.min(1, k * 1.4);
@@ -172,8 +203,9 @@ export function createView(stage, numbers) {
     }
   });
 
+  const rockGeo = new THREE.DodecahedronGeometry(1, 0);
   // boss lasers
-  const lasers = new Sync(scene, () => {
+  const lasers = new Sync(scene, (L) => {
     const g = new THREE.Group();
     const warn = new THREE.Mesh(stripGeo, addMat('#ff3b5c', 0.5));
     warn.scale.set(0.12, 1, 18); warn.position.y = 0.06;
@@ -183,6 +215,13 @@ export function createView(stage, numbers) {
     core.scale.set(0.3, 1, 18); core.position.y = 0.62;
     g.add(warn, beam, core);
     g.userData = { warn, beam, core };
+    if (L.len || L.thin) {
+      const len = L.len || 18;
+      for (const m of [warn, beam, core]) m.scale.z = len;
+      beam.material = addMat('#d8a8ff', 0.9); beam.scale.x = 0.5; core.scale.x = 0.16; beam.position.y = core.position.y = 0.75;
+      warn.material = addMat('#c88aff', 0.5);
+      g.userData.thin = true;
+    }
     return g;
   }, (L, g) => {
     g.position.set(L.owner.x, 0, L.owner.z);
@@ -190,9 +229,11 @@ export function createView(stage, numbers) {
     const on = L.warn <= 0;
     g.userData.warn.visible = !on;
     g.userData.warn.material.opacity = 0.3 + (Math.sin(time * 30) > 0 ? 0.4 : 0);
-    g.userData.warn.scale.x = 0.08 + (1.1 - Math.max(0, L.warn)) * 0.5;
+    const thin = g.userData.thin;
+    g.userData.warn.scale.x = thin ? 0.05 + (0.85 - Math.max(0, L.warn)) * 0.3 : 0.08 + (1.1 - Math.max(0, L.warn)) * 0.5;
     g.userData.beam.visible = g.userData.core.visible = on;
-    g.userData.beam.scale.x = 0.8 + Math.sin(time * 40) * 0.12;
+    g.userData.beam.scale.x = (thin ? 0.5 : 0.8) + Math.sin(time * 40) * 0.12;
+    if (thin) g.position.y = 0;
   });
 
   // meteors from the skill: a target on the ground and a falling star
@@ -243,7 +284,10 @@ export function createView(stage, numbers) {
     const g = new THREE.Group();
     let m;
     if (z.kind === 'web') m = new THREE.Mesh(zoneGeo, new THREE.MeshBasicMaterial({ map: webTex, transparent: true, opacity: 0.8, depthWrite: false }));
-    else {
+    else if (z.kind === 'lava') {
+      m = new THREE.Mesh(zoneGeo, new THREE.MeshBasicMaterial({ color: '#ff5a10', transparent: true, opacity: 0.7, depthWrite: false }));
+      const edge = new THREE.Mesh(ringGeo, addMat('#ffb04a', 0.7)); edge.position.y = 0.01; g.add(edge); g.userData.edge = edge;
+    } else {
       m = new THREE.Mesh(zoneGeo, new THREE.MeshBasicMaterial({ color: '#9a4adf', transparent: true, opacity: 0.4, depthWrite: false }));
       const edge = new THREE.Mesh(ringGeo, addMat('#c88aff', 0.6)); edge.position.y = 0.01; g.add(edge); g.userData.edge = edge;
     }
@@ -257,7 +301,11 @@ export function createView(stage, numbers) {
     const grow = Math.min(1, (z.total - z.t) * 5), fade = Math.min(1, z.t * 1.5);
     g.scale.setScalar(z.r * grow);
     if (z.kind === 'web') g.userData.m.material.opacity = 0.75 * fade;
-    else {
+    else if (z.kind === 'lava') {
+      g.userData.m.material.opacity = (0.6 + Math.sin(time * 6 + z.x * 3) * 0.12) * fade;
+      g.userData.edge.material.opacity = 0.6 * fade;
+      if (Math.random() < dt * 4) fx.sprite('#ff8a3d', z.x + (Math.random() - 0.5) * z.r, 0.1, z.z + (Math.random() - 0.5) * z.r, { vy: 1.4, size: 0.3, life: 0.5 });
+    } else {
       g.userData.m.material.opacity = (0.32 + Math.sin(time * 3 + z.x) * 0.06) * fade;
       g.userData.edge.material.opacity = 0.5 * fade;
       g.rotation.y += dt * 0.3;
@@ -429,9 +477,13 @@ export function createView(stage, numbers) {
         break;
       case 'dead': hero.die(); stage.addShake(0.8); fx.burst('#ff4f6b', p.x, 0.6, p.z, 24, { speed: 5 }); break;
       case 'thud': fx.burst('#c9b59a', ev.x, 0.3, ev.z, 12, { speed: 3, add: false, grav: -3 }); stage.addShake(0.3); break;
-      case 'phase2':
-        fx.ring('#b46bff', ev.x, ev.z, 0.5, 9, 0.9); fx.pillar('#b46bff', ev.x, ev.z, 1.2, 1.6); stage.addShake(0.9);
+      case 'phase2': {
+        const c = ev.third ? '#ffd76a' : '#b46bff';
+        fx.ring(c, ev.x, ev.z, 0.5, 9, 0.9); fx.pillar(c, ev.x, ev.z, 1.2, 1.6); stage.addShake(ev.third ? 1.2 : 0.9);
         break;
+      }
+      case 'pull': vortex(ev.e); break;
+      case 'loot': fx.pillar('#ffd54a', p.x, p.z, 1.0, 0.6); break;
       case 'slam': fx.ring('#e0c9a0', ev.x, ev.z, 0.5, 4, 0.5); fx.burst('#c9b59a', ev.x, 0.3, ev.z, 26, { speed: 6, add: false, size: 0.4 }); stage.addShake(1); break;
       case 'blinkwarn': marker(ev.x, ev.z, '#b46bff', 0.7, 1.3); break;
       case 'blink': fx.burst('#b46bff', ev.x, 1.2, ev.z, 26, { speed: 5 }); fx.ring('#b46bff', ev.x, ev.z, 0.3, 2.5, 0.4); break;
@@ -441,7 +493,13 @@ export function createView(stage, numbers) {
       case 'freeze': fx.burst('#bfefff', ev.e.x, 0.6, ev.e.z, 12, { speed: 3 }); break;
       case 'chain': fx.bolt(ev.pts); break;
       case 'explode': {
-        const big = ['meteor', 'steam', 'slam', 'nova'].includes(ev.kind);
+        if (ev.kind === 'spike') {
+          spike(ev.x, ev.z, ev.color);
+          if (Math.random() < 0.3) fx.burst(ev.color, ev.x, 0.4, ev.z, 4, { speed: 2.5, size: 0.22, life: 0.35 });
+          stage.addShake(0.03);
+          break;
+        }
+        const big = ['meteor', 'steam', 'slam', 'nova', 'crystal'].includes(ev.kind);
         fx.flash(ev.color, ev.x, ev.z, ev.r, 0.25);
         fx.ring(ev.color, ev.x, ev.z, ev.r * 0.3, ev.r * 1.1, 0.35);
         fx.burst(ev.color, ev.x, 0.5, ev.z, big ? 24 : 12, { speed: ev.r * 4, size: big ? 0.45 : 0.3, up: 3 });
@@ -523,6 +581,35 @@ export function createView(stage, numbers) {
     m.scale.setScalar(r);
     scene.add(m);
     markers.push({ m, t: 0, life, r });
+  }
+
+  // crystal spikes that shoot up out of the floor and sink back
+  const spikeGeo = new THREE.ConeGeometry(0.22, 1.3, 5).translate(0, 0.65, 0);
+  const spikes = [];
+  const spikeMats = {};
+  function spike(x, z, color) {
+    const mat = spikeMats[color] ||= new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.9, roughness: 0.1, flatShading: true, transparent: true });
+    const m = new THREE.Mesh(spikeGeo, mat);
+    m.position.set(x + (Math.random() - 0.5) * 0.2, 0, z + (Math.random() - 0.5) * 0.2);
+    m.rotation.set((Math.random() - 0.5) * 0.4, Math.random() * 6, (Math.random() - 0.5) * 0.4);
+    scene.add(m);
+    spikes.push({ m, t: 0 });
+  }
+  // a swirling dark ring under a boss while it pulls you in
+  let vortexMesh = null;
+  function vortex(e) {
+    if (!vortexMesh) {
+      const g = new THREE.Group();
+      for (let i = 0; i < 3; i++) {
+        const r = new THREE.Mesh(new THREE.RingGeometry(0.6 + i * 1.1, 0.9 + i * 1.1, 40, 1, 0, Math.PI * 1.4).rotateX(-Math.PI / 2), addMat(i === 1 ? '#ffd76a' : '#7c6cff', 0.5));
+        r.position.y = 0.07 + i * 0.01;
+        g.add(r);
+      }
+      vortexMesh = g;
+      scene.add(g);
+    }
+    vortexMesh.userData.e = e;
+    vortexMesh.visible = true;
   }
 
   function confetti() {
@@ -637,6 +724,22 @@ export function createView(stage, numbers) {
       if (ud.cards) ud.cards.forEach((c, k) => { c.position.y = 0.95 + Math.sin(time * 2 + k) * 0.06; c.rotation.y = Math.sin(time + k) * 0.4; });
     }
 
+    for (let i = spikes.length - 1; i >= 0; i--) {
+      const sp = spikes[i];
+      sp.t += dt;
+      if (sp.t > 0.7) { scene.remove(sp.m); spikes.splice(i, 1); continue; }
+      const up = Math.min(1, sp.t / 0.08), down = sp.t > 0.4 ? (sp.t - 0.4) / 0.3 : 0;
+      sp.m.scale.set(1, Math.max(0.01, up * (1 - down)), 1);
+    }
+    if (vortexMesh?.visible) {
+      const e = vortexMesh.userData.e;
+      if (!e || e.dead || !e.pulling) vortexMesh.visible = false;
+      else {
+        vortexMesh.position.set(e.x, 0, e.z);
+        vortexMesh.children.forEach((r, k) => { r.rotation.y += dt * (2 + k) * (k % 2 ? -1 : 1); });
+        if (Math.random() < 0.6) { const a = Math.random() * TAU, d = 4 + Math.random() * 2; fx.sprite('#c8b8ff', e.x + Math.cos(a) * d, 0.3, e.z + Math.sin(a) * d, { vx: -Math.cos(a) * 6, vz: -Math.sin(a) * 6, size: 0.3, life: 0.6 }); }
+      }
+    }
     for (let i = markers.length - 1; i >= 0; i--) {
       const mk = markers[i];
       mk.t += dt;
@@ -648,7 +751,9 @@ export function createView(stage, numbers) {
 
     arena.update(dt);
     fx.update(dt);
-    stage.update(realDt, p.x, p.z);
+    // in a boss room the camera leans toward the boss so the giants stay in frame
+    const bz = game.boss && !game.boss.dead ? p.z + (game.boss.z - p.z) * Math.min(0.4, game.boss.height * 0.065) : p.z;
+    stage.update(realDt, p.x, bz);
     numbers.update(realDt);
   }
 

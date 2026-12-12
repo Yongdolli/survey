@@ -104,6 +104,10 @@ export function sfx(name, arg = 0) {
     case 'snipe': noise(t, 0.12, { vol: 0.22, freq: 2400, q: 0.7, sweep: 0.3 }); tone(1400, t, 0.1, { type: 'sawtooth', vol: 0.05, slide: 0.3 }); break;
     case 'ghost': tone(midi(70), t, 0.5, { type: 'sine', vol: 0.07, slide: 0.6 }); break;
     case 'healpulse': [79, 84].forEach((n, i) => tone(midi(n), t + i * 0.06, 0.3, { type: 'sine', vol: 0.06 })); break;
+    case 'loot': [76, 83, 88, 95, 100].forEach((n, i) => tone(midi(n), t + i * 0.06, 0.6, { type: 'sine', vol: 0.12 })); noise(t, 0.5, { vol: 0.08, freq: 8000, q: 3, sweep: 0.6 }); break;
+    case 'horn': tone(midi(45), t, 0.9, { type: 'sawtooth', vol: 0.14, slide: 1.05 }); tone(midi(52), t + 0.05, 0.8, { type: 'sawtooth', vol: 0.08 }); noise(t, 0.6, { vol: 0.1, freq: 300, type: 'lowpass' }); break;
+    case 'spike': if (!gate(name, 0.1)) return; noise(t, 0.15, { vol: 0.16, freq: 5000, q: 2, sweep: 0.4 }); tone(midi(96) * r, t, 0.12, { type: 'triangle', vol: 0.04 }); break;
+    case 'upgrade': [72, 79, 84, 91].forEach((n, i) => tone(midi(n), t + i * 0.05, 0.4, { type: 'square', vol: 0.05 })); break;
     case 'thunder': if (!gate(name, 0.08)) return; noise(t, 0.35, { vol: 0.3, freq: 2500, sweep: 0.2 }); tone(80, t, 0.3, { vol: 0.2, slide: 0.5 }); break;
   }
 }
@@ -113,6 +117,10 @@ const TRACKS = {
   forest: { bpm: 112, chords: [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]], lead: 'triangle', swing: 0 },
   canyon: { bpm: 118, chords: [[52, 55, 59], [48, 52, 55], [50, 53, 57], [47, 50, 55]], lead: 'square', swing: 0 },
   frost: { bpm: 104, chords: [[50, 53, 57], [46, 50, 53], [43, 46, 50], [45, 49, 52]], lead: 'sine', swing: 0 },
+  crystal: { bpm: 100, chords: [[54, 57, 61], [50, 54, 57], [52, 56, 59], [49, 52, 56]], lead: 'sine', swing: 0 },
+  volcano: { bpm: 128, chords: [[45, 48, 52], [43, 46, 50], [41, 45, 48], [40, 44, 47]], lead: 'sawtooth', swing: 0 },
+  garden: { bpm: 96, chords: [[53, 57, 60, 64], [50, 53, 57, 60], [46, 50, 53, 57], [48, 52, 55, 59]], lead: 'triangle', swing: 0 },
+  final: { bpm: 152, chords: [[44, 47, 51], [44, 47, 51], [40, 44, 47], [42, 46, 49]], lead: 'sawtooth', boss: true },
   boss: { bpm: 140, chords: [[45, 48, 52], [45, 48, 52], [41, 45, 48], [43, 47, 50]], lead: 'sawtooth', boss: true },
   calm: { bpm: 84, chords: [[48, 52, 55, 59], [45, 48, 52, 55], [41, 45, 48, 52], [43, 47, 50, 53]], lead: 'sine', calm: true },
 };

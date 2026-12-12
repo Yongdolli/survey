@@ -80,9 +80,10 @@ function freeCells(grid, zMin, zMax) {
 }
 
 // Enemy waves for a fight room. idx = room number across the run, from 0.
-export function makeSpawns(rng, grid, chapter, roomInChapter, kind) {
+export function makeSpawns(rng, grid, chapter, roomInChapter, kind, leg = chapter) {
   const C = CHAPTERS[chapter];
-  let budget = 6 + roomInChapter * 1.15 + chapter * 2.2;
+  if (kind === 'horde') return hordeSpawns(rng, grid, C, roomInChapter, leg);
+  let budget = 6 + roomInChapter * 1.15 + Math.min(leg, 2) * 2.2 + Math.max(0, leg - 2) * 0.6;
   if (kind === 'elite') budget *= 0.55;
   const pool = C.pool.slice(0, Math.min(C.pool.length, 2 + roomInChapter));
   const picks = [];
@@ -118,13 +119,36 @@ export function makeSpawns(rng, grid, chapter, roomInChapter, kind) {
   return out;
 }
 
+// A horde: three waves of the chapter's lighter monsters pouring in from the edges.
+function hordeSpawns(rng, grid, C, roomInChapter, leg) {
+  const light = C.pool.filter((t) => ENEMIES[t].cost <= 2.7 && ENEMIES[t].ai !== 'turret');
+  const out = [];
+  const edge = freeCells(grid, 1, 11).filter(([x, z]) => x <= 1 || x >= W - 2 || z <= 2);
+  const cells = edge.length > 10 ? edge : freeCells(grid, 1, 9);
+  for (let w = 0; w < 3; w++) {
+    const n = Math.round(8 + w * 2 + roomInChapter * 0.35 + Math.min(leg, 6) * 0.6);
+    const used = new Set();
+    for (let k = 0; k < n; k++) {
+      const c = cells[Math.floor(rng() * cells.length)];
+      if (!c || used.has(c.join())) continue;
+      used.add(c.join());
+      out.push({ type: light[Math.floor(rng() * light.length)], elite: false, x: c[0] + 0.5, z: c[1] + 0.5, wave: w });
+    }
+  }
+  // the last wave brings a captain
+  const strong = C.pool.filter((t) => ENEMIES[t].cost >= 3 && ENEMIES[t].ai !== 'turret');
+  out.push({ type: strong[Math.floor(rng() * strong.length)], elite: true, x: W / 2, z: 3.5, wave: 2 });
+  return out;
+}
+
 // What the two doors after a room offer.
-export function doorChoices(rng, roomInChapter) {
+export function doorChoices(rng, roomInChapter, leg = 0) {
   const next = roomInChapter + 1; // 0-based index of the room the doors lead to
   if (next === 4) return ['elite'];
   if (next === 9) return ['boss'];
   if (next === 8) return ['spring', 'shop'];
-  const table = [['fight', 52], ['elite', 12], ['treasure', 14], ['spring', 8], ['shop', 14]];
+  const table = [['fight', 48], ['elite', 12], ['treasure', 14], ['spring', 8], ['shop', 14]];
+  if (next >= 2) table.push(['horde', 9 + Math.min(leg, 3) * 2]);
   const pick = (exclude) => {
     const t = table.filter(([k]) => k !== exclude);
     let r = rng() * t.reduce((a, [, w]) => a + w, 0);
@@ -137,4 +161,4 @@ export function doorChoices(rng, roomInChapter) {
   return [a, b];
 }
 
-export const totalRooms = () => CHAPTERS.length * ROOMS_PER_CHAPTER;
+export const totalRooms = (legs = 3) => legs * ROOMS_PER_CHAPTER;

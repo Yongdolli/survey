@@ -265,7 +265,84 @@ function ghostModel(tint) {
   return { obj: g, mats: [mat], fadeMats: [mat, eyeM] };
 }
 
-const PROCS = { shroom: shroomModel, spider: spiderModel, wisp: wispModel, ghost: ghostModel };
+// a floating crystal with an orbiting ring
+function prismModel(tint) {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: tint, emissive: tint, emissiveIntensity: 0.6, roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.88, flatShading: true });
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), mat);
+  gem.scale.set(0.8, 1.45, 0.8);
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), glowMat('#ffffff', 3));
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.025, 6, 30), glowMat(tint, 2));
+  ring.rotation.x = Math.PI / 2.4;
+  const bits = new THREE.Group();
+  for (let i = 0; i < 3; i++) {
+    const b = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), mat);
+    const a = (i / 3) * Math.PI * 2; b.position.set(Math.cos(a) * 0.55, 0, Math.sin(a) * 0.55); b.scale.set(0.7, 1.4, 0.7);
+    bits.add(b);
+  }
+  g.add(gem, core, ring, bits);
+  return { obj: g, gem, ring, bits, core, mats: [mat] };
+}
+
+// a little fire devil: round body, horns, bat wings and a flame on its head
+function impModel(tint) {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.5, emissive: tint, emissiveIntensity: 0.25 });
+  const dark = new THREE.MeshStandardMaterial({ color: '#3a1410', roughness: 0.6 });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 12), mat);
+  body.scale.set(1, 1.05, 0.95);
+  g.add(body);
+  for (const s of [-1, 1]) {
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.2, 8), dark);
+    horn.position.set(s * 0.13, 0.25, 0.02); horn.rotation.z = -s * 0.4; g.add(horn);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), glowMat('#ffe14a', 3));
+    eye.position.set(s * 0.09, 0.06, 0.22); eye.scale.set(1, 0.6, 0.6); g.add(eye);
+  }
+  const wingMat = new THREE.MeshStandardMaterial({ color: '#5a1a14', side: THREE.DoubleSide, roughness: 0.7, emissive: '#ff3a1a', emissiveIntensity: 0.2 });
+  const wingShape = new THREE.Shape();
+  wingShape.moveTo(0, 0); wingShape.lineTo(0.45, 0.18); wingShape.lineTo(0.38, 0.0); wingShape.lineTo(0.42, -0.12); wingShape.lineTo(0.2, -0.06); wingShape.lineTo(0, -0.1);
+  const wingGeo = new THREE.ShapeGeometry(wingShape);
+  const wings = [];
+  for (const s of [-1, 1]) {
+    const w = new THREE.Group();
+    const m = new THREE.Mesh(wingGeo, wingMat); m.scale.x = s;
+    w.add(m); w.position.set(s * 0.15, 0.06, -0.12);
+    g.add(w); wings.push({ w, s });
+  }
+  const flame = new THREE.Group();
+  flame.add(new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.26, 10), glowMat('#ffb04a', 2.5)), new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshBasicMaterial({ color: '#ff7a2f', transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false })));
+  flame.position.y = 0.34;
+  g.add(flame);
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.32, 6).rotateX(-Math.PI / 2.6), dark);
+  tail.position.set(0, -0.12, -0.26); g.add(tail);
+  return { obj: g, wings, flame, mats: [mat] };
+}
+
+// a lava slug: dark rocky shell over a glowing body
+function magmaModel(tint) {
+  const g = new THREE.Group();
+  const glow = new THREE.MeshStandardMaterial({ color: tint, emissive: tint, emissiveIntensity: 1.2, roughness: 0.4 });
+  const rock = new THREE.MeshStandardMaterial({ color: '#3a2622', roughness: 0.9, flatShading: true });
+  const segs = [];
+  for (let i = 0; i < 4; i++) {
+    const r = 0.3 - i * 0.05;
+    const seg = new THREE.Group();
+    const b = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 9), glow); b.scale.set(1, 0.7, 1);
+    const shell = new THREE.Mesh(new THREE.DodecahedronGeometry(r * 0.92, 0), rock); shell.position.y = r * 0.25; shell.scale.set(1, 0.65, 1);
+    seg.add(b, shell);
+    seg.position.set(0, r * 0.7, -i * 0.3);
+    g.add(seg); segs.push(seg);
+  }
+  for (const s of [-1, 1]) {
+    const st = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.22, 5), rock); st.position.set(s * 0.1, 0.42, 0.14); st.rotation.x = 0.4; g.add(st);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), glowMat('#fff0a0', 3)); eye.position.set(s * 0.1, 0.52, 0.18); g.add(eye);
+  }
+  g.position.z = 0.35;
+  const wrap = new THREE.Group(); wrap.add(g);
+  return { obj: wrap, segs, mats: [glow], glow };
+}
+
+const PROCS = { shroom: shroomModel, spider: spiderModel, wisp: wispModel, ghost: ghostModel, prism: prismModel, imp: impModel, magma: magmaModel };
 
 export class EnemyModel {
   constructor(e, scene) {
@@ -300,9 +377,26 @@ export class EnemyModel {
       if (e.type === 'raider') hold(c.obj, 'weapon-shooter');
       if (def.right) hold(c.obj, def.right);
       if (def.left) hold(c.obj, def.left, 'left');
-      if (e.type === 'caster' || e.type === 'starknight' || e.type === 'healer') {
-        this.orb = new THREE.Mesh(new THREE.IcosahedronGeometry(e.boss ? 0.3 : 0.12, 1), glowMat(e.boss ? '#9f6bff' : e.type === 'healer' ? '#7fffb0' : '#c26bff', 3));
+      const ORBS = { caster: '#c26bff', starknight: '#9f6bff', healer: '#7fffb0', seraph: '#ffe9a0' };
+      if (ORBS[e.type]) {
+        this.orb = new THREE.Mesh(new THREE.IcosahedronGeometry(e.boss ? 0.3 : 0.12, 1), glowMat(ORBS[e.type], 3));
         this.inner.add(this.orb);
+      }
+      // the part-two bosses wear a floating crown of crystal or gold
+      if (e.boss && (e.type === 'queen' || e.type === 'sovereign')) {
+        const col = e.type === 'queen' ? '#e0b8ff' : '#ffd76a';
+        const crown = new THREE.Group();
+        const gm = glowMat(col, 1.6);
+        crown.add(new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.05, 6, 28).rotateX(Math.PI / 2), gm));
+        for (let k = 0; k < 7; k++) {
+          const sp = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), gm);
+          const a = (k / 7) * Math.PI * 2;
+          sp.position.set(Math.sin(a) * 0.5, 0.16 + (k % 2) * 0.1, Math.cos(a) * 0.5); sp.scale.set(0.6, 1.8, 0.6);
+          crown.add(sp);
+        }
+        crown.position.y = e.height + 0.15;
+        this.crown = crown;
+        this.group.add(crown);
       }
     }
     for (const m of this.mats) { m.emissive = m.emissive || new THREE.Color(); this.baseEmissive = this.baseEmissive || []; this.baseEmissive.push(m.emissive.clone()); }
@@ -385,6 +479,7 @@ export class EnemyModel {
       const fl = f * (e.boss ? 0.35 : 0.7);
       m.emissive.setRGB(b.r + fl, b.g + fl + (e.slowT > 0 ? 0.12 : 0), b.b + fl + (e.slowT > 0 ? 0.3 : 0));
       if (e.boss && e.phase === 2) { m.emissive.r += 0.12; m.emissive.b += 0.3; }
+      if (e.boss && e.phase === 3) { m.emissive.r += 0.4; m.emissive.g += 0.25; }
     });
     let y = 0;
     const pk = e.def.proc;
@@ -416,6 +511,27 @@ export class EnemyModel {
       y = 0.35 + Math.sin(this.t * 2.5) * 0.12;
       this.inner.rotation.z = Math.sin(this.t * 2) * 0.08;
       turn(this.inner, e.face, dt, 6);
+    } else if (this.proc && pk === 'prism') {
+      const aim = e.state === 'aim';
+      y = 0.6 + Math.sin(this.t * 2.2) * 0.12;
+      this.proc.gem.rotation.y += dt * (aim ? 6 : 1.2);
+      this.proc.ring.rotation.z += dt * (aim ? 5 : 1.5);
+      this.proc.bits.rotation.y -= dt * (aim ? 4 : 1);
+      this.proc.core.scale.setScalar(aim ? 1.4 + Math.sin(this.t * 30) * 0.3 : 1);
+      this.proc.mats[0].emissiveIntensity = aim ? 1.4 : 0.6;
+      turn(this.inner, e.face, dt, 4);
+    } else if (this.proc && pk === 'imp') {
+      y = 0.8 + Math.sin(this.t * 5) * 0.12;
+      const flap = frozen ? 0 : Math.sin(this.t * 24) * 0.8;
+      for (const { w, s } of this.proc.wings) w.rotation.y = s * flap * 0.8;
+      this.proc.flame.scale.setScalar(1 + Math.sin(this.t * 20) * 0.15);
+      this.inner.rotation.z = Math.sin(this.t * 3) * 0.15;
+      turn(this.inner, e.face, dt, 10);
+    } else if (this.proc && pk === 'magma') {
+      const run = e.moving && !frozen ? 1 : 0.3;
+      this.proc.segs.forEach((sg, i) => { sg.scale.y = 1 + Math.sin(this.t * 6 * run - i * 0.9) * 0.12; sg.position.x = Math.sin(this.t * 3 - i * 0.8) * 0.04; });
+      this.proc.glow.emissiveIntensity = 1 + Math.sin(this.t * 4) * 0.3;
+      turn(this.inner, e.face, dt, 5);
     } else if (this.proc && pk === 'bat') {
       y = 0.75 + Math.sin(this.t * 4) * 0.08;
       const flap = frozen ? 0 : Math.sin(this.t * (e.burst > 0 ? 34 : 20)) * 0.7;

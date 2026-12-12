@@ -31,6 +31,17 @@ export const ENEMIES = {
   sniper: { name: '저격수', model: 'character-female-f', right: 'weapon-shooter', tint: '#ffffff', height: 1.35, r: 0.36, hp: 200, speed: 1.4, ai: 'sniper', contact: 35, xp: 16, cost: 3.4, cd: 3.8, bullet: 115 },
   // fades out, reappears beside you and fires a fan
   ghost: { name: '떠도는 유령', proc: 'ghost', tint: '#bfe6ff', height: 1.0, r: 0.34, hp: 210, speed: 2.0, ai: 'phase', fly: true, contact: 40, xp: 15, cost: 3, cd: 4.2, bullet: 62 },
+  // ---- part two: the upper tower
+  // slow, heavy, and bursts into crystal shards when it breaks
+  golemite: { name: '수정 골렘', model: 'character-robot', tint: '#c9a0ff', height: 1.75, r: 0.5, hp: 720, speed: 1.05, ai: 'chase', contact: 85, xp: 24, cost: 4.6, bullet: 58, deathRing: 10 },
+  // a floating crystal that aims a thin beam, then fires it
+  prism: { name: '프리즘 수정', proc: 'prism', tint: '#e0b8ff', height: 1.0, r: 0.38, hp: 340, speed: 0.7, ai: 'beam', fly: true, contact: 30, xp: 18, cost: 3.6, cd: 4.2, bullet: 80 },
+  // darts around like a bat and throws fireballs
+  imp: { name: '화염 임프', proc: 'imp', tint: '#ff5a3a', height: 0.75, r: 0.32, hp: 160, speed: 2.9, ai: 'imp', fly: true, contact: 45, xp: 11, cost: 2.2, cd: 2.6, bullet: 62 },
+  // crawls toward you and leaves burning lava behind
+  magma: { name: '용암 달팽이', proc: 'magma', tint: '#ff7a2a', height: 0.8, r: 0.46, hp: 520, speed: 1.15, ai: 'trail', contact: 70, xp: 18, cost: 3.6, cd: 0.55, bullet: 60 },
+  // keeps its distance and fires slow rings of stars
+  seraph: { name: '별빛 수호자', model: 'character-female-a', tint: '#fff0b8', height: 1.45, r: 0.38, hp: 380, speed: 1.6, ai: 'seraph', contact: 40, xp: 20, cost: 4, cd: 3.2, bullet: 66 },
 };
 
 // Elite monsters roll one or two of these.
@@ -57,20 +68,49 @@ export const BOSSES = {
     name: '별을 삼킨 기사', title: '탑의 마지막 문지기', model: 'character-knight', tint: '#7c6cff', height: 3.6, r: 1.1, hp: 22000,
     speed: 1.3, contact: 140, xp: 400, patterns: ['wave', 'blink', 'laser', 'summon', 'spiral'], minion: 'caster', phase2: true,
   },
+  queen: {
+    name: '수정 여왕', title: '거울 동굴의 지배자', model: 'character-female-a', tint: '#d6a8ff', height: 4.4, r: 1.2, hp: 12000,
+    speed: 1.2, contact: 120, xp: 300, patterns: ['shards', 'spiral', 'summon', 'blink', 'shards', 'laser'], minion: 'prism', crown: '#e0b8ff',
+  },
+  titan: {
+    name: '용암 거신', title: '화산의 심장', model: 'character-robot', tint: '#ff8a5a', height: 5.4, r: 1.55, hp: 21000,
+    speed: 1.0, contact: 150, xp: 400, patterns: ['meteor', 'slam', 'gapring', 'charge', 'summon', 'meteor', 'ring'], minion: 'imp', phase2: true,
+  },
+  sovereign: {
+    name: '별의 군주', title: '탑 꼭대기의 왕', model: 'character-knight', tint: '#ffd76a', height: 5.8, r: 1.45, hp: 38000,
+    speed: 1.25, contact: 160, xp: 500, patterns: ['gapring', 'pull', 'shards', 'blink', 'laser', 'summon', 'meteor', 'wave'], minion: 'seraph', phase2: true, phase3: true,
+  },
 };
 
 // A run climbs three chapters of ten rooms. Room 5 is an elite fight, room 10 the boss.
 export const CHAPTERS = [
   { name: '초록 숲', tile: 'tile', tileAlt: 'tile-dirt', props: ['detail-tree', 'detail-tree-large', 'detail-rocks'], prop2: 'detail-rocks',
     pool: ['sprout', 'bat', 'slime', 'spider', 'archer', 'shroom', 'turret'], boss: 'golem', sky: ['#8ed8ff', '#e9fbff'], fog: '#cfefff', light: '#fff4dc', mat: 'td',
-    water: '#43b8f0', hpMul: 1, dmgMul: 1 },
+    water: '#43b8f0', ground: '#7cc46a', hpMul: 1, dmgMul: 1, amb: 0 },
   { name: '노을 협곡', tile: 'tile', tileAlt: 'tile-dirt', props: ['detail-rocks', 'detail-tree', 'detail-crystal'], prop2: 'detail-rocks',
     pool: ['sprout', 'wisp', 'archer', 'lancer', 'bomber', 'shroom', 'guard', 'healer', 'knight', 'spider', 'turret'], boss: 'raider', sky: ['#ff9e7a', '#ffe0b8'], fog: '#ffd2b0', light: '#ffc28a', mat: 'autumn', floorMat: 'sand',
-    water: '#3aa0d8', hpMul: 2.1, dmgMul: 1.45 },
+    water: '#3aa0d8', ground: '#d9b07a', hpMul: 2.1, dmgMul: 1.45, amb: 1 },
   { name: '서리 성채', tile: 'snow-tile', tileAlt: 'snow-tile-dirt', props: ['snow-detail-crystal', 'snow-detail-tree-large', 'snow-detail-rocks'], prop2: 'snow-detail-rocks',
     pool: ['bat', 'ghost', 'wisp', 'sniper', 'lancer', 'guard', 'caster', 'healer', 'knight', 'bomber', 'archer', 'turret', 'slime'], boss: 'starknight', sky: ['#3c3f8f', '#8fa0e0'], fog: '#7d8ad0', light: '#cfd8ff', mat: 'td',
-    water: '#5ad0ff', hpMul: 3.6, dmgMul: 2.0, night: true },
+    water: '#5ad0ff', ground: '#5d6aa0', hpMul: 3.6, dmgMul: 2.0, night: true, amb: 2, exposure: 0.82 },
+  // ---- part two
+  { name: '수정 동굴', tile: 'tile', tileAlt: 'tile', props: ['detail-crystal', 'detail-rocks', 'detail-crystal', 'detail-tree-large'], prop2: 'detail-rocks',
+    pool: ['bat', 'spider', 'prism', 'golemite', 'shroom', 'ghost', 'sniper', 'guard', 'caster', 'slime', 'healer'], boss: 'queen', sky: ['#1e1240', '#6a46b8'], fog: '#4a3484', light: '#e6d0ff', mat: 'crystal',
+    water: '#c47aff', waterGlow: '#8a3aff', ground: '#3a2a60', hpMul: 1.7, dmgMul: 1.35, night: true, amb: 3, hemi: ['#c8a8ff', '#2a1850'], crystal: true },
+  { name: '용암 화산', tile: 'tile', tileAlt: 'tile', props: ['detail-rocks', 'detail-rocks', 'detail-tree', 'detail-crystal'], prop2: 'detail-rocks',
+    pool: ['imp', 'wisp', 'magma', 'bomber', 'lancer', 'golemite', 'knight', 'archer', 'turret', 'guard', 'shroom'], boss: 'titan', sky: ['#2a0c0c', '#e0502a'], fog: '#6a2418', light: '#ffb07a', mat: 'basalt',
+    water: '#ff5a1a', waterGlow: '#ff3a00', lava: true, ground: '#2c1c1a', hpMul: 3.3, dmgMul: 1.95, night: true, amb: 4, hemi: ['#ffb08a', '#3a1008'] },
+  { name: '별의 정원', tile: 'tile', tileAlt: 'tile', props: ['detail-tree-large', 'detail-crystal', 'detail-tree', 'detail-rocks'], prop2: 'detail-rocks',
+    pool: ['seraph', 'ghost', 'imp', 'prism', 'sniper', 'knight', 'caster', 'healer', 'guard', 'golemite', 'lancer', 'magma'], boss: 'sovereign', sky: ['#070a26', '#3048a0'], fog: '#202a64', light: '#fff0c8', mat: 'celestial',
+    water: '#7fe8ff', waterGlow: '#3ab8ff', ground: '#1a2250', hpMul: 5.4, dmgMul: 2.6, night: true, amb: 5, hemi: ['#a8c0ff', '#1a1a48'], stars: true },
 ];
+
+// A run climbs one route of chapters. The endless tower loops all six and keeps getting harder.
+export const MODES = {
+  act1: { name: '1부 · 하늘탑', sub: '숲에서 서리 성채까지', route: [0, 1, 2], color: '#19b8ff' },
+  act2: { name: '2부 · 별의 상층', sub: '수정 동굴에서 별의 정원까지', route: [3, 4, 5], color: '#b46bff', need: 'act1' },
+  endless: { name: '무한의 탑', sub: '끝없이 올라가는 도전', route: null, color: '#ff8a3d', need: 'act1' },
+};
 
 export const ROOMS_PER_CHAPTER = 10;
 
@@ -81,6 +121,7 @@ export const ROOM_TYPES = {
   treasure: { name: '보물', color: '#ffc54d', desc: '상자에서 스킬 고르기' },
   spring: { name: '샘', color: '#4fe0c0', desc: '체력 회복' },
   shop: { name: '상점', color: '#4fa8ff', desc: '골드로 스킬 사기' },
+  horde: { name: '대군', color: '#ff8a3d', desc: '세 번 몰려오는 대군. 버티면 큰 보상' },
   boss: { name: '보스', color: '#ff3b5c', desc: '이 층의 주인' },
 };
 

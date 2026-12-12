@@ -1,5 +1,5 @@
 // The rules of a run. No rendering here: the view reads this state and the events it emits.
-import { ARENA_W as W, ARENA_H as H, ENEMIES, BOSSES, CHAPTERS, ROOMS_PER_CHAPTER, HEROES, AFFIXES } from './data.js';
+import { ARENA_W as W, ARENA_H as H, ENEMIES, BOSSES, CHAPTERS, ROOMS_PER_CHAPTER, HEROES, AFFIXES, MODES } from './data.js';
 import { ALL, offerCards } from './skills.js';
 import { mulberry, makeLayout, makeSpawns, doorChoices, FLOOR, ROCK, WATER, POT, START } from './rooms.js';
 
@@ -9,7 +9,7 @@ const DASH_TIME = 0.17, DASH_DIST = 3.1, FOCUS_WINDOW = 0.5;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
-export function newStats(hero, talents) {
+export function newStats(hero, talents, gear = null) {
   const b = hero.base;
   const s = {
     maxHp: Math.round(b.hp * (1 + 0.08 * (talents.vital || 0))), atk: b.atk * (1 + 0.06 * (talents.power || 0)), atkMul: 1,
@@ -23,29 +23,65 @@ export function newStats(hero, talents) {
     ultRate: 1 + 0.15 * (talents.ult || 0), goldMul: 1 + 0.1 * (talents.greed || 0),
   };
   hero.perk(s);
+  if (gear) applyGear(s, gear);
   return s;
 }
 
+// Equipment bonuses: percentages on the base numbers plus a few special traits.
+export function applyGear(s, g) {
+  s.maxHp = Math.round(s.maxHp * (1 + (g.hp || 0)));
+  s.atk *= 1 + (g.atk || 0);
+  s.aps *= 1 + (g.aps || 0);
+  s.speed *= 1 + (g.speed || 0);
+  s.crit += g.crit || 0;
+  s.critMul += g.critDmg || 0;
+  s.ultRate *= 1 + (g.ult || 0);
+  s.goldMul *= 1 + (g.gold || 0);
+  s.xpMul *= 1 + (g.xp || 0);
+  s.taken *= 1 - (g.guard || 0);
+  s.lifesteal += g.leech || 0;
+  s.dashMax += g.dash || 0;
+  s.wallBounce += g.bounce || 0;
+  s.pierce += g.pierce || 0;
+  s.multishot += g.multi || 0;
+  s.evade += g.evade || 0;
+  s.thorns += g.thorns || 0;
+  s.regen += g.regen || 0;
+  s.deathBoom += g.boom || 0;
+  s.el.fire += g.fire || 0; s.el.ice += g.ice || 0; s.el.bolt += g.bolt || 0; s.el.poison += g.poison || 0;
+  if (g.shield) s.shield += g.shield;
+  if (g.pets) s.pets += g.pets;
+  if (g.meteor) s.meteor += g.meteor;
+  s.gearUlt = g.ultStart || 0;
+  s.gearRevive = g.revive || 0;
+}
+
 export class Game {
-  constructor({ heroId = 'ria', talents = {}, seed = (Math.random() * 1e9) | 0 } = {}) {
+  constructor({ heroId = 'ria', talents = {}, gear = null, mode = 'act1', seed = (Math.random() * 1e9) | 0 } = {}) {
     this.rng = mulberry(seed);
     this.hero = HEROES.find((h) => h.id === heroId) || HEROES[0];
     this.talents = talents;
-    this.s = newStats(this.hero, talents);
+    this.mode = MODES[mode] ? mode : 'act1';
+    this.endless = this.mode === 'endless';
+    this.leg = 0;
+    this.loot = [];
+    this.s = newStats(this.hero, talents, gear);
     this.owned = {};
     this.p = { x: START.x, z: START.z, vx: 0, vz: 0, hp: this.s.maxHp, face: Math.PI, iframes: 0, dashT: 0, dashDx: 0, dashDz: -1,
       charges: this.s.dashMax, chargeT: 0, sinceDash: 9, focusReady: false, moving: false, shootCd: 0, queue: [], shootAnim: 0,
-      perfectUsed: false, shieldUp: false, revives: talents.revive ? 1 : 0, stormT: 0, hurtT: 0, ult: 0, ultT: 0, ultKind: null };
+      perfectUsed: false, shieldUp: false, revives: (talents.revive ? 1 : 0) + (this.s.gearRevive || 0), stormT: 0, hurtT: 0, ult: Math.min(1, this.s.gearUlt || 0), ultT: 0, ultKind: null };
     this.level = 1; this.xp = 0; this.xpNext = 30; this.pendingCards = 0; this.extraCards = [];
     this.gold = 0; this.kills = 0; this.roomsCleared = 0; this.bossesBeaten = 0;
     this.rerolls = talents.reroll || 0;
-    this.chapter = 0; this.room = -1;
+    this.chapter = this.chapterAt(0); this.room = -1;
     this.time = 0; this.events = []; this.slow = 0; this.slowK = 1;
     this.combo = 0; this.comboT = 0;
     this.nextId = 1;
     this.bladeAngle = 0; this.meteorT = 3; this.petT = 0; this.thunderT = 2; this.rainT = 0;
     this.state = 'play';
     if (talents.start) this.extraCards.push({ reason: 'start' });
+    // the upper tower starts with a head start, so a fresh hero is not overrun
+    if (this.mode === 'act2') { this.extraCards.push({ reason: 'act2', minRarity: 'rare' }, { reason: 'act2', minRarity: 'rare' }); this.gold = 120; }
     this.enterRoom('fight');
   }
 
@@ -57,13 +93,22 @@ export class Game {
     return a;
   }
   get petCount() { return this.s.pets + (this.p.ultKind === 'legion' && this.p.ultT > 0 ? 4 : 0); }
-  get globalRoom() { return this.chapter * ROOMS_PER_CHAPTER + this.room; }
+  get globalRoom() { return this.leg * ROOMS_PER_CHAPTER + this.room; }
   get C() { return CHAPTERS[this.chapter]; }
+  get route() { return MODES[this.mode].route; }
+  get lastLeg() { return !this.endless && this.leg === this.route.length - 1; }
+  chapterAt(leg) { return this.endless ? leg % CHAPTERS.length : this.route[Math.min(leg, this.route.length - 1)]; }
+  // how tough monsters are: the chapter's own numbers, or a steady climb in the endless tower
+  // the endless tower grows a little faster each floor, so even a huge build meets its end
+  get hpMul() { const l = this.leg; return this.endless ? (1 + l * 0.9) * Math.pow(1.34, Math.max(0, l - 2)) : this.C.hpMul; }
+  get dmgMul() { const l = this.leg; return this.endless ? (1 + l * 0.35) * Math.pow(1.13, Math.max(0, l - 2)) : this.C.dmgMul; }
+  get roomMul() { return 1 + this.room * 0.04; }
+  get floor() { return this.leg * ROOMS_PER_CHAPTER + this.room + 1; }
 
   // ------------------------------------------------------------ rooms
   enterRoom(kind) {
     this.room++;
-    if (this.room >= ROOMS_PER_CHAPTER) { this.room = 0; this.chapter++; }
+    if (this.room >= ROOMS_PER_CHAPTER) { this.room = 0; this.leg++; this.chapter = this.chapterAt(this.leg); }
     this.kind = kind;
     const layoutKind = kind === 'boss' ? 'boss' : ['spring', 'shop', 'treasure'].includes(kind) ? 'rest' : 'fight';
     this.grid = makeLayout(this.rng, layoutKind);
@@ -76,8 +121,10 @@ export class Game {
     p.x = START.x; p.z = START.z; p.vx = p.vz = 0; p.dashT = 0; p.queue.length = 0; p.iframes = 1;
     p.shieldUp = this.s.shield > 0;
     this.flow = null; this.flowT = 0;
-    if (kind === 'fight' || kind === 'elite') {
-      const sp = makeSpawns(this.rng, this.grid, this.chapter, this.room, kind);
+    this.wave = 0; this.waves = 1;
+    if (kind === 'fight' || kind === 'elite' || kind === 'horde') {
+      const sp = makeSpawns(this.rng, this.grid, this.chapter, this.room, kind, this.leg);
+      this.waves = 1 + Math.max(0, ...sp.map((q) => q.wave));
       for (const s of sp) {
         if (s.wave === 0) this.spawn(s.type, s.x, s.z, { elite: s.elite, delay: 0.5 + this.rng() * 0.5 });
         else this.pending.push(s);
@@ -98,9 +145,9 @@ export class Game {
   openDoors() {
     if (this.cleared) return;
     this.cleared = true;
-    const last = this.chapter === CHAPTERS.length - 1 && this.room === ROOMS_PER_CHAPTER - 1;
+    const last = this.lastLeg && this.room === ROOMS_PER_CHAPTER - 1;
     if (last) return;
-    const choices = doorChoices(this.rng, this.room === ROOMS_PER_CHAPTER - 1 ? -1 : this.room);
+    const choices = doorChoices(this.rng, this.room === ROOMS_PER_CHAPTER - 1 ? -1 : this.room, this.leg);
     const xs = choices.length === 1 ? [W / 2] : [2.5, 8.5];
     this.doors = choices.map((kind, i) => ({ kind, x: xs[i], z: 0.2, open: 0 }));
     this.emit('doors');
@@ -109,7 +156,7 @@ export class Game {
   makeStock() {
     const cards = offerCards(this.rng, this.owned, { luck: this.talents.luck || 0, count: 3 });
     const price = { common: 60, rare: 95, epic: 150, fusion: 150 };
-    const m = 1 + this.chapter * 0.6;
+    const m = 1 + this.leg * 0.6;
     return [...cards.map((c) => ({ id: c.id, price: Math.round(price[c.rarity] * m), sold: false })), { id: 'heal', price: Math.round(45 * m), sold: false }];
   }
 
@@ -126,11 +173,11 @@ export class Game {
   spawn(type, x, z, { elite = false, delay = 0.6, minion = false } = {}) {
     const def = ENEMIES[type];
     const C = this.C;
-    const scale = (1 + this.room * 0.06) * C.hpMul;
+    const scale = (1 + this.room * 0.06) * this.hpMul;
     const hp = Math.round(def.hp * scale * (elite ? 3.2 : 1));
     const e = {
       id: this.nextId++, type, def, x, z, vx: 0, vz: 0, r: def.r * (elite ? 1.25 : 1), hp, maxHp: hp, elite, boss: false,
-      contact: def.contact * C.dmgMul * (1 + this.room * 0.04) * (elite ? 1.3 : 1),
+      contact: def.contact * this.dmgMul * this.roomMul * (elite ? 1.3 : 1),
       speed: def.speed * (elite ? 1.1 : 1), fly: !!def.fly, state: 'move', t: 0, cd: (def.cd || 2) * (0.5 + this.rng() * 0.6),
       face: 0, spawnT: delay, burn: 0, burnDps: 0, poison: 0, poisonT: 0, slowT: 0, freezeT: 0, frost: 0, flash: 0,
       dot: 0, dotT: 0.25, contactCd: 0, bladeCd: {}, hopT: this.rng(), aim: null, wob: this.rng() * TAU, minion,
@@ -138,7 +185,7 @@ export class Game {
     };
     if (elite) {
       const keys = Object.keys(AFFIXES).filter((k) => !(k === 'split' && def.split));
-      const n = this.chapter >= 1 && this.rng() < 0.4 ? 2 : 1;
+      const n = (this.leg >= 1 || this.mode === 'act2') && this.rng() < 0.4 ? 2 : 1;
       while (e.affix.length < n) { const k = keys[Math.floor(this.rng() * keys.length)]; if (!e.affix.includes(k)) e.affix.push(k); }
       if (e.affix.includes('swift')) { e.speed *= 1.4; e.cdMul = 0.75; }
       if (e.affix.includes('barrier')) { e.barrierMax = e.barrier = Math.round(hp * 0.35); }
@@ -150,7 +197,7 @@ export class Game {
 
   spawnBoss(key) {
     const B = BOSSES[key];
-    const hp = B.hp;
+    const hp = Math.round(B.hp * (this.endless ? Math.max(1, this.hpMul / this.C.hpMul) : 1));
     const e = {
       id: this.nextId++, type: key, def: B, x: W / 2, z: 5.5, vx: 0, vz: 0, r: B.r, hp, maxHp: hp, elite: false, boss: true,
       contact: B.contact, speed: B.speed, fly: false, state: 'walk', t: 1.6, cd: 0, face: 0, spawnT: 1.2,
@@ -292,11 +339,14 @@ export class Game {
     if (this.comboT > 0 && (this.comboT -= dt) <= 0) this.combo = 0;
 
     // next wave, room cleared
-    if (!this.cleared && (this.kind === 'fight' || this.kind === 'elite' || this.kind === 'boss')) {
+    if (!this.cleared && (this.kind === 'fight' || this.kind === 'elite' || this.kind === 'horde' || this.kind === 'boss')) {
       const alive = this.enemies.length;
-      if (this.pending.length && alive <= 2) {
-        for (const s of this.pending) this.spawn(s.type, s.x, s.z, { elite: s.elite, delay: 0.7 });
-        this.pending.length = 0;
+      if (this.pending.length && alive <= (this.kind === 'horde' ? 3 : 2)) {
+        const w = Math.min(...this.pending.map((q) => q.wave));
+        for (const s of this.pending) if (s.wave === w) this.spawn(s.type, s.x, s.z, { elite: s.elite, delay: 0.7 + this.rng() * 0.5 });
+        this.pending = this.pending.filter((q) => q.wave !== w);
+        this.wave = w;
+        if (this.kind === 'horde') this.emit('wave', { n: w + 1, of: this.waves });
       }
       if (alive === 0 && !this.pending.length) this.roomCleared();
     }
@@ -310,11 +360,18 @@ export class Game {
 
   roomCleared() {
     this.roomsCleared++;
-    if (this.kind === 'elite') this.extraCards.push({ reason: 'elite', minRarity: 'rare' });
+    if (this.kind === 'elite') { this.extraCards.push({ reason: 'elite', minRarity: 'rare' }); if (this.rng() < 0.3) this.addLoot('elite'); }
+    if (this.kind === 'horde') {
+      this.extraCards.push({ reason: 'horde', minRarity: 'rare' });
+      const cm = 1 + this.leg * 0.7;
+      for (let k = 0; k < 12; k++) this.drop('gold', this.p, (30 * cm) / 12);
+      if (this.rng() < 0.5) this.addLoot('horde');
+    }
     if (this.kind === 'boss') {
       this.bossesBeaten++;
       this.boss = null;
-      if (this.chapter === CHAPTERS.length - 1) {
+      this.addLoot('boss');
+      if (this.lastLeg) {
         this.emit('victory');
         this.slow = 0.9; this.slowK = 0.25;
         this.won = true;
@@ -332,6 +389,13 @@ export class Game {
     this.emit('clear');
     for (const q of this.pickups) q.magnet = true;
     this.openDoors();
+  }
+
+  // a piece of equipment to hand out at the end of the run; how good it can be depends on where it dropped
+  addLoot(src) {
+    const tier = this.leg + (this.mode === 'act2' ? 3 : 0) + (src === 'boss' ? 1 : 0);
+    this.loot.push({ src, tier, seed: (this.rng() * 1e9) | 0 });
+    this.emit('loot', { src });
   }
 
   // ------------------------------------------------------------ player
@@ -478,7 +542,7 @@ export class Game {
       this.emit('block', { x: p.x, z: p.z });
       return;
     }
-    if (s.evade && this.rng() < s.evade) {
+    if (s.evade && this.rng() < Math.min(0.45, s.evade)) {
       p.iframes = 0.5;
       this.emit('evade', { x: p.x, z: p.z });
       return;
@@ -704,7 +768,7 @@ export class Game {
           e.wob += dt * 4; mvx += Math.sin(e.wob) * 0.3;
           if (d < 1.5) {
             e.state = 'fuse'; e.t = 0.8;
-            this.bombs.push({ x: e.x, z: e.z, sx: e.x, sz: e.z, r: 1.5, dmg: def.bullet * this.C.dmgMul * (1 + this.room * 0.04), t: 0.8, total: 0.8, self: true });
+            this.bombs.push({ x: e.x, z: e.z, sx: e.x, sz: e.z, r: 1.5, dmg: def.bullet * this.dmgMul * this.roomMul, t: 0.8, total: 0.8, self: true });
           }
         }
         break;
@@ -736,6 +800,59 @@ export class Game {
           if (d > 9 || !this.sight(e, p)) [mvx, mvz] = this.steer(e);
           else if (d < 5) { mvx = -toP[0]; mvz = -toP[1]; }
           if (e.cd <= 0 && this.sight(e, p) && d < 11) { e.state = 'aim'; e.t = 1.25; e.aim = Math.atan2(p.x - e.x, p.z - e.z); }
+        }
+        break;
+      }
+      // floating crystal: drifts, aims a thin beam, then fires it
+      case 'beam': {
+        e.wob += dt;
+        if (e.state === 'aim') {
+          if (e.t <= 0) { e.state = 'move'; e.cd = def.cd; }
+        } else {
+          if (!e.goal || e.t <= 0) { e.t = 2.5 + this.rng() * 2; e.goal = [1 + this.rng() * (W - 2), 1 + this.rng() * 9]; }
+          const gx = e.goal[0] - e.x, gz = e.goal[1] - e.z, gd = Math.hypot(gx, gz);
+          if (gd > 0.3) { mvx = gx / gd; mvz = gz / gd; }
+          if (e.cd <= 0 && d < 10) {
+            e.state = 'aim'; e.t = 1.35;
+            const a = Math.atan2(p.x - e.x, p.z - e.z);
+            const n = e.elite ? 3 : 1;
+            for (let i = 0; i < n; i++) this.lasers.push({ owner: e, a: a + (i - (n - 1) / 2) * 0.5, warn: 0.85, on: 0.4, spin: 0, len: 10, thin: true, dmg: def.bullet * this.dmgMul * this.roomMul });
+          }
+        }
+        break;
+      }
+      // darts about like a bat, throwing fireballs
+      case 'imp': {
+        e.wob += dt * 3;
+        const side = Math.sin(e.wob * 1.3) * 1.2;
+        const want = d > 4.5 ? 1 : d < 2.5 ? -1 : 0.15;
+        mvx = toP[0] * want + -toP[1] * side; mvz = toP[1] * want + toP[0] * side;
+        if (e.cd <= 0 && this.sight(e, p)) {
+          e.cd = def.cd + this.rng() * 0.8; e.throwAnim = 0.3;
+          const a = Math.atan2(p.x - e.x, p.z - e.z);
+          for (const o of e.elite ? [-0.22, 0, 0.22] : [0]) this.fire(e, a + o, 6.2, def.bullet, { kind: 'fire', r: 0.22 });
+        }
+        break;
+      }
+      // slow crawl that leaves lava behind it
+      case 'trail': {
+        [mvx, mvz] = this.steer(e);
+        if (e.cd <= 0) {
+          e.cd = def.cd;
+          if (this.zones.length < 40) this.zone('lava', e.x - (e.vx || 0) * 0.1, e.z, e.elite ? 0.95 : 0.72, 3.4, def.bullet);
+        }
+        break;
+      }
+      // keeps away and fires slow rings of stars, two at a time
+      case 'seraph': {
+        if (d > 6.5 || !this.sight(e, p)) [mvx, mvz] = this.steer(e);
+        else if (d < 4) { mvx = -toP[0]; mvz = -toP[1]; }
+        else { const sd = Math.sin(this.time * 0.8 + e.id); mvx = -toP[1] * sd * 0.6; mvz = toP[0] * sd * 0.6; }
+        if (e.cd <= 0 && !e.sub) { e.cd = def.cd; e.sub = 2; e.t = 0.45; e.castAnim = 0.6; }
+        if (e.sub > 0 && e.t <= 0) {
+          const n = e.elite ? 14 : 10;
+          for (let i = 0; i < n; i++) this.fire(e, (i / n) * TAU + e.sub * (Math.PI / n), 3.3, def.bullet, { kind: 'star', r: 0.2 });
+          e.sub--; e.t = 0.4;
         }
         break;
       }
@@ -806,18 +923,22 @@ export class Game {
   }
 
   fire(e, a, speed, dmg, o = {}) {
-    const C = this.C;
     this.bullets.push({ x: e.x + Math.sin(a) * (e.r * 0.8), z: e.z + Math.cos(a) * (e.r * 0.8), vx: Math.sin(a) * speed, vz: Math.cos(a) * speed,
-      r: o.r || 0.18, dmg: dmg * C.dmgMul * (1 + this.room * 0.04), life: o.life || 6, kind: o.kind || 'orb', owner: e, ...o });
+      r: o.r || 0.18, dmg: dmg * this.dmgMul * this.roomMul, life: o.life || 6, kind: o.kind || 'orb', owner: e, ...o });
   }
   // patches on the floor that hurt or slow the player
   zone(kind, x, z, r, t, dps) {
-    this.zones.push({ kind, x, z, r, t, total: t, dps: dps * this.C.dmgMul * (1 + this.room * 0.04) });
+    this.zones.push({ kind, x, z, r, t, total: t, dps: dps * this.dmgMul * this.roomMul });
     if (kind === 'spore') this.emit('puff', { x, z, r });
   }
   bomb(e, x, z, r, dmg, delay) {
     x = clamp(x, 0.5, W - 0.5); z = clamp(z, 0.5, H - 0.5);
-    this.bombs.push({ x, z, sx: e.x, sz: e.z, r, dmg: dmg * this.C.dmgMul * (1 + this.room * 0.04), t: delay, total: delay });
+    this.bombs.push({ x, z, sx: e.x, sz: e.z, r, dmg: dmg * this.dmgMul * this.roomMul, t: delay, total: delay });
+  }
+  // a boss strike on the ground: warn, then hit
+  strike(x, z, r, dmg, delay, o = {}) {
+    x = clamp(x, 0.4, W - 0.4); z = clamp(z, 0.4, H - 0.4);
+    this.bombs.push({ x, z, sx: x, sz: z, r, dmg: dmg * this.dmgMul, t: delay, total: delay, boss: true, ...o });
   }
 
   // ------------------------------------------------------------ bosses
@@ -828,7 +949,12 @@ export class Game {
       this.emit('phase2', { x: e.x, z: e.z });
       for (const b of this.bullets) b.dead = true;
     }
-    const fast = e.phase === 2 ? 0.7 : 1;
+    if (B.phase3 && e.phase === 2 && e.hp < e.maxHp * 0.22) {
+      e.phase = 3; e.state = 'walk'; e.t = 1.0;
+      this.emit('phase2', { x: e.x, z: e.z, third: true });
+      for (const b of this.bullets) b.dead = true;
+    }
+    const fast = e.phase === 3 ? 0.55 : e.phase === 2 ? 0.7 : 1;
     if (e.state === 'walk') {
       const [sx, sz] = this.steer(e);
       if (d > 2.5) { e.x += sx * e.speed * slow * dt; e.z += sz * e.speed * slow * dt; e.face = Math.atan2(sx, sz); e.moving = true; }
@@ -864,7 +990,7 @@ export class Game {
         break;
       }
       case 'slam': {
-        if (e.sub === 0) { e.sub = 1; e.jumpFrom = [e.x, e.z]; e.jumpTo = [clamp(p.x, 1.5, W - 1.5), clamp(p.z, 1.5, H - 1.5)]; e.t = 1.0; this.bombs.push({ x: e.jumpTo[0], z: e.jumpTo[1], r: 2.1, dmg: dmg * 1.4 * this.C.dmgMul, t: 1.0, total: 1.0, boss: true }); e.jump = 0; }
+        if (e.sub === 0) { e.sub = 1; e.jumpFrom = [e.x, e.z]; e.jumpTo = [clamp(p.x, 1.5, W - 1.5), clamp(p.z, 1.5, H - 1.5)]; e.t = 1.0; this.bombs.push({ x: e.jumpTo[0], z: e.jumpTo[1], r: 2.1 * (e.r / 1.1), dmg: dmg * 1.4 * this.dmgMul, t: 1.0, total: 1.0, boss: true }); e.jump = 0; }
         if (e.sub === 1) {
           e.jump = 1 - Math.max(0, e.t) / 1.0;
           e.x = e.jumpFrom[0] + (e.jumpTo[0] - e.jumpFrom[0]) * e.jump;
@@ -881,7 +1007,8 @@ export class Game {
       case 'summon': {
         if (e.sub === 0) {
           e.sub = 1; e.t = 0.9; e.castAnim = 0.9;
-          const n = e.phase === 2 ? 4 : 3;
+          const strong = ENEMIES[B.minion].cost >= 3.5;
+          const n = (e.phase >= 2 ? 4 : 3) - (strong ? 1 : 0);
           for (let i = 0; i < n; i++) {
             const a = (i / n) * TAU;
             const q = this.spawn(B.minion, clamp(e.x + Math.cos(a) * 2.2, 0.6, W - 0.6), clamp(e.z + Math.sin(a) * 2.2, 0.6, H - 0.6), { delay: 0.8, minion: true });
@@ -958,10 +1085,80 @@ export class Game {
         if (e.sub === 0) {
           e.sub = 1;
           const n = e.phase === 2 ? 6 : 4, a0 = aimAt() + Math.PI / n;
-          for (let i = 0; i < n; i++) this.lasers.push({ owner: e, a: a0 + (i / n) * TAU, warn: 1.1, on: 1.6, spin: e.phase === 2 ? 0.55 : 0.4, dmg: dmg * 1.3 * this.C.dmgMul });
+          for (let i = 0; i < n; i++) this.lasers.push({ owner: e, a: a0 + (i / n) * TAU, warn: 1.1, on: 1.6, spin: e.phase === 2 ? 0.55 : 0.4, dmg: dmg * 1.3 * this.dmgMul });
           e.t = 2.9;
         }
         if (e.t <= 0) done();
+        break;
+      }
+      // crystal spikes burst out of the floor along rays from the boss
+      case 'shards': {
+        if (e.sub === 0) {
+          e.sub = 1; e.castAnim = 0.7;
+          const n = e.phase >= 2 ? 7 : 5, a0 = aimAt() + (this.rng() < 0.5 ? Math.PI / n : 0);
+          let longest = 0;
+          for (let i = 0; i < n; i++) {
+            const a = a0 + (i / n) * TAU;
+            for (let k = 0; k < 9; k++) {
+              const r = e.r + 0.6 + k * 1.05;
+              const x = e.x + Math.sin(a) * r, z = e.z + Math.cos(a) * r;
+              if (x < 0 || z < 0 || x > W || z > H) break;
+              const delay = 0.75 + k * 0.08;
+              longest = Math.max(longest, delay);
+              this.strike(x, z, 0.62, dmg * 1.1, delay, { spike: true, color: B.crown || '#d8b0ff' });
+            }
+          }
+          e.t = longest + 0.5;
+        }
+        if (e.t <= 0) done();
+        break;
+      }
+      // burning rocks rain down over the room, a few right on top of you
+      case 'meteor': {
+        if (e.sub === 0) {
+          e.sub = 1; e.castAnim = 0.8;
+          const n = e.phase >= 2 ? 16 : 11;
+          for (let i = 0; i < n; i++) this.strike(1 + this.rng() * (W - 2), 1 + this.rng() * (H - 2), 1.15, dmg * 1.25, 1.0 + i * 0.09, { fall: true, color: '#ff6a2a' });
+          for (let i = 0; i < 3; i++) this.strike(p.x + p.vx * 0.3 * i, p.z + p.vz * 0.3 * i, 1.25, dmg * 1.25, 1.1 + i * 0.45, { fall: true, color: '#ff6a2a' });
+          e.t = 1.0 + n * 0.09 + 0.6;
+        }
+        if (e.t <= 0) done();
+        break;
+      }
+      // rings with one gap each: find the gap and slip through
+      case 'gapring': {
+        const rings = e.phase >= 2 ? 5 : 4;
+        if (e.t <= 0 && e.sub < rings) {
+          e.t = 0.62 * fast; e.sub++;
+          const n = 34, gap = aimAt() + (this.rng() - 0.5) * 2.2;
+          for (let i = 0; i < n; i++) {
+            const a = (i / n) * TAU;
+            const off = Math.abs(((a - gap + Math.PI * 3) % TAU) - Math.PI);
+            if (off < 0.42) continue;
+            this.fire(e, a, 3.5, dmg, { r: 0.22 });
+          }
+        }
+        if (e.sub >= rings && e.t <= 0) done();
+        break;
+      }
+      // a black hole: drags you in while stars spiral out, then bursts
+      case 'pull': {
+        if (e.sub === 0) { e.sub = 1; e.t = 3.0; e.castAnim = 3.0; this.emit('pull', { e }); }
+        if (e.sub === 1) {
+          e.pulling = true;
+          if (p.dashT <= 0 && d > e.r + 0.6) {
+            const k = 2.3 * Math.min(1, e.pt / 0.6);
+            p.x -= toP[0] * k * dt; p.z -= toP[1] * k * dt;
+            this.collide(p, P_R);
+          }
+          e.spin = (e.spin || 0) + dt;
+          if (e.spin > 0.16) { e.spin = 0; for (let k = 0; k < 3; k++) this.fire(e, e.pt * 1.7 + (k / 3) * TAU, 3.0, dmg * 0.9); }
+          if (e.t <= 0) {
+            e.sub = 2; e.t = 0.7; e.pulling = false;
+            for (let i = 0; i < 24; i++) this.fire(e, (i / 24) * TAU, 4.4, dmg);
+            this.emit('slam', { x: e.x, z: e.z });
+          }
+        } else if (e.t <= 0) done();
         break;
       }
     }
@@ -1210,6 +1407,11 @@ export class Game {
       if (s.fx.chainfire) this.hazards.push({ x: e.x, z: e.z, t: 2.5, r: 1.0, dps: this.atk * 0.8, tick: 0 });
     }
     if (e.def.ai === 'spore') this.zone('spore', e.x, e.z, 1.6, 4, e.def.bullet);
+    if (e.def.deathRing) {
+      const n = e.def.deathRing + (e.elite ? 6 : 0);
+      for (let i = 0; i < n; i++) this.fire(e, (i / n) * TAU + this.rng(), 3.8, e.def.bullet, { kind: 'shard', r: 0.2 });
+      this.emit('explode', { x: e.x, z: e.z, r: 1.2, color: '#d8b0ff', kind: 'crystal', enemy: true });
+    }
     if (e.affix.includes('explosive')) {
       for (let i = 0; i < 12; i++) this.fire(e, (i / 12) * TAU, 4.2, 60);
       this.emit('explode', { x: e.x, z: e.z, r: 1.4, color: '#ff7a2f', kind: 'bomb', enemy: true });
@@ -1228,7 +1430,7 @@ export class Game {
       this.emit('explode', { x: e.x, z: e.z, r: 2.5, color: '#8de04a', kind: 'plague' });
     }
     // drops
-    const cm = 1 + this.chapter * 0.7;
+    const cm = 1 + this.leg * 0.7;
     if (!e.xpless) {
       const xp = (e.def.xp || 10) * cm * (e.elite ? 3 : 1);
       const gems = Math.min(6, Math.max(1, Math.round(xp / 8)));
@@ -1319,13 +1521,13 @@ export class Game {
         if (Math.hypot(p.x - m.x, p.z - m.z) < m.r + P_R * 0.5) {
           if (p.dashT > 0) this.nearMiss(); else this.hurt(m.dmg, m);
         }
-        this.emit('explode', { x: m.x, z: m.z, r: m.r, color: m.boss ? '#c9a27a' : '#ff9a4a', kind: m.boss ? 'slam' : 'bomb', enemy: true });
+        this.emit('explode', { x: m.x, z: m.z, r: m.r, color: m.color || (m.boss ? '#c9a27a' : '#ff9a4a'), kind: m.spike ? 'spike' : m.fall ? 'meteor' : m.boss ? 'slam' : 'bomb', enemy: true });
       }
     }
     this.bombs = this.bombs.filter((m) => !m.dead);
     for (const z of this.zones) {
       z.t -= dt;
-      if (z.kind === 'spore' && Math.hypot(z.x - p.x, z.z - p.z) < z.r + P_R * 0.5) this.drain(z.dps * dt);
+      if ((z.kind === 'spore' || z.kind === 'lava') && Math.hypot(z.x - p.x, z.z - p.z) < z.r + P_R * 0.5) this.drain(z.dps * dt);
     }
     this.zones = this.zones.filter((z) => z.t > 0);
     for (const L of this.lasers) {
@@ -1336,9 +1538,9 @@ export class Game {
       // distance from the player to the beam
       const ox = L.owner.x, oz = L.owner.z, dx = Math.sin(L.a), dz = Math.cos(L.a);
       const t = (p.x - ox) * dx + (p.z - oz) * dz;
-      if (t > 0) {
+      if (t > 0 && t < (L.len || 99)) {
         const perp = Math.abs((p.x - ox) * dz - (p.z - oz) * dx);
-        if (perp < 0.45) { if (p.dashT > 0) this.nearMiss(); else this.hurt(L.dmg, { x: ox + dx * t, z: oz + dz * t }); }
+        if (perp < (L.thin ? 0.32 : 0.45)) { if (p.dashT > 0) this.nearMiss(); else this.hurt(L.dmg, { x: ox + dx * t, z: oz + dz * t }); }
       }
     }
     this.lasers = this.lasers.filter((L) => !L.dead);
@@ -1469,7 +1671,7 @@ export class Game {
     // props in rest rooms
     for (const pr of this.props) {
       if (pr.used || Math.hypot(pr.x - p.x, pr.z - p.z) > 1.0) continue;
-      if (pr.type === 'chest') { pr.used = true; this.extraCards.push({ reason: 'chest', minRarity: 'rare' }); this.emit('chest', { x: pr.x, z: pr.z }); }
+      if (pr.type === 'chest') { pr.used = true; this.extraCards.push({ reason: 'chest', minRarity: 'rare' }); this.emit('chest', { x: pr.x, z: pr.z }); if (this.rng() < 0.25) this.addLoot('chest'); }
       if (pr.type === 'spring') {
         pr.used = true;
         const amt = s.maxHp * 0.4;
@@ -1489,6 +1691,7 @@ export class Game {
 
   // coins kept for the next run
   coinsEarned() {
-    return Math.round(this.gold * 0.6 + this.roomsCleared * 6 + this.bossesBeaten * 120 + (this.won ? 300 : 0));
+    const m = this.mode === 'act2' ? 1.6 : this.endless ? 1.3 : 1;
+    return Math.round((this.gold * 0.6 + this.roomsCleared * 6 + this.bossesBeaten * 120 + (this.won ? 300 : 0)) * m);
   }
 }

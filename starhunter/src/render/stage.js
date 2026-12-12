@@ -77,8 +77,8 @@ export function createStage(canvas) {
       hemi.groundColor.set(night ? '#2a2850' : '#6a5a48');
       glow.intensity = night ? 9 : 0;
       bloom.strength = night ? 0.6 : 0.42;
-      const snowy = C.tile.startsWith('snow');
-      renderer.toneMappingExposure = snowy ? 0.82 : 1.0;
+      renderer.toneMappingExposure = C.exposure || 1.0;
+      if (C.hemi) { hemi.color.set(C.hemi[0]); hemi.groundColor.set(C.hemi[1]); }
     },
     // screen position of a world point, in CSS pixels
     project(x, y, z, out = { x: 0, y: 0, vis: true }) {

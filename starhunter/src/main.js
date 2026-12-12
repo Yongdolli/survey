@@ -4,9 +4,10 @@ import { createStage } from './render/stage.js';
 import { createView } from './render/view.js';
 import { Numbers } from './render/numbers.js';
 import { Game } from './game/sim.js';
-import { HEROES, TALENTS, CHAPTERS, ROOMS_PER_CHAPTER, AFFIXES } from './game/data.js';
+import { HEROES, TALENTS, CHAPTERS, AFFIXES, MODES, BOSSES } from './game/data.js';
+import { addLoot, wornStats } from './game/gear.js';
 import { ALL } from './game/skills.js';
-import { createHud, showCards, hideCards, showShop, hideShop, ownedHtml, statsHtml, renderHeroes, renderTalents } from './ui/hud.js';
+import { createHud, showCards, hideCards, showShop, hideShop, ownedHtml, statsHtml, renderHeroes, renderTalents, renderModes, renderGear, lootHtml } from './ui/hud.js';
 import { initAudio, sfx, setTrack, tickMusic, setVolumes } from './audio.js';
 import { load, save } from './meta.js';
 
@@ -38,7 +39,8 @@ addEventListener('keydown', (e) => {
     const b = document.querySelectorAll('#cardrow .card')[+e.code.slice(-1) - 1];
     if (b && performance.now() - cardsOpenedAt > 350) b.click();
   }
-  if (mode === 'home' && e.code === 'Enter') startRun();
+  if (mode === 'home' && e.code === 'Enter') openModes();
+  if (e.code === 'Escape' && mode === 'home') { $('modes').classList.add('hidden'); $('gear').classList.add('hidden'); }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => { keys.clear(); stick.active = false; if (mode === 'play') openPause(); });
@@ -120,7 +122,10 @@ function pump(events) {
       case 'hitstop': hitstop = Math.max(hitstop, ev.t); break;
       case 'dmg': if (!ev.small) sfx(ev.crit || ev.focus ? 'crit' : 'hit'); break;
       case 'kill': sfx('kill', Math.min(12, g.combo)); break;
-      case 'explode': sfx(['meteor', 'steam', 'slam', 'bomb'].includes(ev.kind) ? 'boom' : 'small-boom'); break;
+      case 'explode': sfx(ev.kind === 'spike' ? 'spike' : ['meteor', 'steam', 'slam', 'bomb', 'crystal'].includes(ev.kind) ? 'boom' : 'small-boom'); break;
+      case 'wave': sfx('horn'); hud.toast(ev.n === ev.of ? '마지막 대군!' : `${ev.n}번째 대군`, ev.n === ev.of ? '대장이 나타났어요' : '또 몰려와요', 'boss'); break;
+      case 'loot': sfx('loot'); hud.toast('장비 획득!', ev.src === 'boss' ? '보스가 장비를 떨어뜨렸어요' : '런이 끝나면 가방에 들어가요', 'shine'); break;
+      case 'pull': sfx('laser'); break;
       case 'chain': sfx('zap'); break;
       case 'freeze': sfx('freeze'); break;
       case 'hurt': sfx('hurt'); hud.flash('hit', 0.15); break;
@@ -134,13 +139,14 @@ function pump(events) {
       case 'levelup': sfx('levelup'); cardDelay = 0.35; break;
       case 'clear':
         sfx('clear');
-        if (g.kind === 'boss') hud.toast('보스 처치!', CHAPTERS[g.chapter].name + ' 정복', 'boss');
+        if (g.kind === 'boss') { if (!g.won) hud.toast('보스 처치!', CHAPTERS[g.chapter].name + ' 정복', 'boss'); }
+        else if (g.kind === 'horde') hud.toast('대군 격퇴!', '골드 더미와 희귀 스킬', 'shine');
         else if (g.kind !== 'treasure' && g.kind !== 'spring' && g.kind !== 'shop') hud.toast('방 정리!', g.combo >= 10 ? `${g.combo} 연속 처치` : '');
         break;
       case 'doors': if (!g.won) { sfx('door'); tip('doors', '문 위의 표시를 보고 <b>다음 방을 골라</b> 걸어 들어가요', 4000); } break;
       case 'room': onRoom(); break;
-      case 'boss': sfx('boss'); setTrack('boss'); hud.toast(ev.e.def.name, ev.e.def.title, 'boss'); break;
-      case 'phase2': sfx('boss'); hud.toast('분노!', '패턴이 빨라져요', 'boss'); break;
+      case 'boss': sfx('boss'); setTrack(ev.e.type === 'sovereign' ? 'final' : 'boss'); hud.toast(ev.e.def.name, ev.e.def.title, 'boss'); break;
+      case 'phase2': sfx('boss'); hud.toast(ev.third ? '최후의 발악!' : '분노!', ev.third ? '모든 패턴이 훨씬 빨라져요' : '패턴이 빨라져요', 'boss'); break;
       case 'bossmove': if (ev.pattern === 'laser') setTimeout(() => sfx('laser'), 1000); break;
       case 'blinkwarn': sfx('warn'); break;
       case 'thud': case 'slam': sfx('thud'); break;
@@ -153,7 +159,7 @@ function pump(events) {
       case 'charge': sfx('charge'); break;
       case 'revive': sfx('levelup'); hud.toast('되살아났다!', '두 번째 기회'); break;
       case 'dead': sfx('dead'); setTrack(null); endTimer = 1.8; break;
-      case 'victory': sfx('victory'); setTrack('calm'); hud.toast('탑 정복', '별을 삼킨 기사를 물리쳤어요', 'shine'); endTimer = 3; break;
+      case 'victory': sfx('victory'); setTrack('calm'); hud.toast(g.mode === 'act2' ? '별의 정원 정복' : '탑 정복', `${BOSSES[g.C.boss].name}을(를) 물리쳤어요`, 'shine'); endTimer = 3; break;
       case 'door': break;
     }
   }
@@ -170,8 +176,11 @@ function onRoom() {
   const g = game;
   const rest = ['treasure', 'spring', 'shop'].includes(g.kind);
   document.body.dataset.ch = g.chapter;
-  setTrack(g.kind === 'boss' ? 'boss' : rest ? 'calm' : ['forest', 'canyon', 'frost'][g.chapter]);
-  if (g.room === 0 && g.chapter > 0) hud.toast(CHAPTERS[g.chapter].name, `${g.chapter + 1}장`);
+  setTrack(g.kind === 'boss' ? (g.C.boss === 'sovereign' ? 'final' : 'boss') : rest ? 'calm' : ['forest', 'canyon', 'frost', 'crystal', 'volcano', 'garden'][g.chapter]);
+  if (g.room === 0) {
+    if (g.leg > 0 || g.mode !== 'act1') hud.toast(CHAPTERS[g.chapter].name, g.endless ? `무한의 탑 ${g.floor}층` : `${g.chapter + 1}장`);
+  }
+  else if (g.kind === 'horde') hud.toast('대군 습격!', '세 번 몰려와요 — 버티면 큰 보상', 'boss');
   else if (g.kind === 'elite') {
     const el = g.enemies.find((e) => e.elite) || g.pending.find((e) => e.elite);
     const names = el?.affix?.map((k) => AFFIXES[k].name).join(' · ');
@@ -189,8 +198,8 @@ function applySettings() {
   numbers.enabled = s.numbers;
 }
 
-function newGame(heroId, demo = false) {
-  game = new Game({ heroId, talents: demo ? {} : meta.talents });
+function newGame(heroId, demo = false, runMode = 'act1') {
+  game = new Game({ heroId, talents: demo ? {} : meta.talents, gear: demo ? null : wornStats(meta), mode: runMode });
   if (demo) { game.enemies = []; game.pending = []; game.p.face = 0.35; game.p.iframes = 0; }
   view.setGame(game);
   game.events.length = 0;
@@ -211,7 +220,10 @@ function goHome() {
 
 function renderHome() {
   $('coins').textContent = meta.coins;
-  $('best').textContent = meta.best.room ? `최고 기록: ${Math.ceil(meta.best.room / ROOMS_PER_CHAPTER)}장 ${((meta.best.room - 1) % ROOMS_PER_CHAPTER) + 1}번 방${meta.best.wins ? ` · 정복 ${meta.best.wins}회` : ''}` : '세 개의 층, 서른 개의 방. 끝까지 올라가 봐요!';
+  const R = meta.records;
+  $('best').textContent = R.act1.room ? [`1부 ${R.act1.wins ? `정복 ${R.act1.wins}회` : `${R.act1.room}번 방`}`, R.act2.room ? `2부 ${R.act2.wins ? `정복 ${R.act2.wins}회` : `${R.act2.room}번 방`}` : '', R.endless.room ? `무한의 탑 ${R.endless.room}층` : ''].filter(Boolean).join(' · ') : '여섯 개의 땅, 끝없는 탑. 끝까지 올라가 봐요!';
+  const fresh = meta.gear.items.filter((q) => q.fresh).length;
+  $('gearBtn').innerHTML = `장비${fresh ? `<i class="dot">${fresh}</i>` : ''}`;
   renderHeroes(meta, preview, (id) => {
     sfx('click');
     preview = id;
@@ -230,15 +242,31 @@ function buyHero(id) {
 }
 
 function hideAll() {
-  for (const id of ['home', 'cards', 'shop', 'pause', 'result', 'talents', 'settings']) $(id).classList.add('hidden');
+  for (const id of ['home', 'cards', 'shop', 'pause', 'result', 'talents', 'settings', 'modes', 'gear']) $(id).classList.add('hidden');
 }
 
-function startRun() {
+function openModes() {
+  sfx('click');
+  renderModes(meta, (id) => { meta.lastMode = id; save(meta); startRun(id); });
+  $('modes').classList.remove('hidden');
+}
+
+function openGear() {
+  renderGear(meta, {
+    save: () => save(meta),
+    sfx,
+    refresh: () => { $('coins').textContent = meta.coins; },
+  });
+  $('gear').classList.remove('hidden');
+}
+
+function startRun(runMode = meta.lastMode || 'act1') {
+  if (typeof runMode !== 'string' || !MODES[runMode]) runMode = 'act1';
   initAudio();
   sfx('click');
   hideAll();
   hud.reset();
-  newGame(meta.hero);
+  newGame(meta.hero, false, runMode);
   tipsShown = {};
   mode = 'play';
   hud.show(true);
@@ -253,7 +281,8 @@ function openCards() {
   let reason = null, minRarity = null;
   if (g.extraCards.length) { const x = g.extraCards.shift(); reason = x.reason; minRarity = x.minRarity; }
   else g.pendingCards--;
-  const titles = { chest: ['보물 상자!', '희귀 이상의 스킬 하나'], elite: ['정예 처치 보상', '희귀 이상의 스킬 하나'], start: ['출발 선물', '처음부터 스킬 하나'] };
+  const titles = { chest: ['보물 상자!', '희귀 이상의 스킬 하나'], elite: ['정예 처치 보상', '희귀 이상의 스킬 하나'], start: ['출발 선물', '처음부터 스킬 하나'],
+    horde: ['대군 격퇴 보상', '희귀 이상의 스킬 하나'], act2: ['상층의 축복', '높은 탑에 맞서도록 희귀 스킬 하나'] };
   const [title, sub] = reason ? titles[reason] : ['레벨 업!', `레벨 ${g.level - g.pendingCards} · 스킬 하나를 골라요`];
   let cards = g.cards(minRarity);
   if (!cards.length) return;
@@ -296,7 +325,7 @@ function openPause() {
   mode = 'pause';
   const g = game;
   $('pauseStats').innerHTML = statsHtml([
-    [`${g.chapter + 1}-${g.room + 1}`, '현재 방'], [g.level, '레벨'], [g.kills, '처치'], [`${Math.round(g.s.atk * g.s.atkMul)}`, '공격력'],
+    [g.endless ? `${g.floor}층` : `${g.chapter + 1}-${g.room + 1}`, g.endless ? '무한의 탑' : '현재 방'], [g.level, '레벨'], [g.kills, '처치'], [`${Math.round(g.s.atk * g.s.atkMul)}`, '공격력'],
     [`${g.s.aps.toFixed(2)}/초`, '공격 속도'], [`${Math.round(g.s.crit * 100)}%`, '치명타'],
   ]);
   $('owned').innerHTML = ownedHtml(g.owned);
@@ -311,28 +340,41 @@ function endRun() {
   const earned = g.coinsEarned();
   meta.coins += earned;
   meta.runs++;
-  const reached = g.chapter * ROOMS_PER_CHAPTER + g.room + 1;
+  const reached = g.floor;
+  const rec = meta.records[g.mode];
+  const newBest = reached > rec.room;
+  if (newBest) rec.room = reached;
+  if (g.won) { rec.wins++; meta.best.wins++; }
   if (reached > meta.best.room) meta.best.room = reached;
-  if (g.won) meta.best.wins++;
   meta.best.kills = Math.max(meta.best.kills, g.kills);
+  const loot = addLoot(meta, g.loot);
+  meta.coins += loot.coins;
   save(meta);
-  $('resultTitle').textContent = g.won ? '탑 정복!' : '쓰러졌어요';
+  $('resultTitle').textContent = g.won ? (g.mode === 'act2' ? '별의 정원 정복!' : '탑 정복!') : '쓰러졌어요';
   $('resultTitle').className = g.won ? 'win' : '';
-  $('resultSub').textContent = g.won ? '세 층을 모두 올라 별을 되찾았어요' : `${CHAPTERS[g.chapter].name} ${g.room + 1}번 방에서`;
+  const unlocked = g.won && g.mode === 'act1' && rec.wins === 1;
+  $('resultSub').textContent = g.won ? (g.mode === 'act2' ? '여섯 개의 땅을 모두 지나 별의 군주를 물리쳤어요' : '세 층을 모두 올라 별을 되찾았어요')
+    : g.endless ? `무한의 탑 ${reached}층 · ${CHAPTERS[g.chapter].name}에서${newBest ? ' · 최고 기록!' : ''}` : `${CHAPTERS[g.chapter].name} ${g.room + 1}번 방에서`;
   const mins = Math.floor(g.time / 60), secs = Math.floor(g.time % 60);
-  $('resultStats').innerHTML = statsHtml([[`${reached}/30`, '도달한 방'], [g.level, '레벨'], [g.kills, '처치'], [g.bossesBeaten, '보스'], [`${mins}:${String(secs).padStart(2, '0')}`, '시간']]);
+  $('resultStats').innerHTML = statsHtml([[g.endless ? `${reached}층` : `${reached}/30`, g.endless ? '도달한 층' : '도달한 방'], [g.level, '레벨'], [g.kills, '처치'], [g.bossesBeaten, '보스'], [`${mins}:${String(secs).padStart(2, '0')}`, '시간']]);
   const next = HEROES.find((h) => !meta.heroes.includes(h.id));
-  $('earned').innerHTML = `<span class="g-ico"></span>+${earned} 코인` + (next && meta.coins >= next.cost ? `<div class="unlock">새 영웅 ${next.name}을(를) 데려올 수 있어요!</div>` : '');
+  $('earned').innerHTML = `<span class="g-ico"></span>+${earned + loot.coins} 코인` + (loot.coins ? `<small> (가방이 가득 차 약한 장비를 분해했어요)</small>` : '')
+    + (unlocked ? `<div class="unlock">2부 · 별의 상층과 무한의 탑이 열렸어요!</div>` : '')
+    + (next && meta.coins >= next.cost ? `<div class="unlock">새 영웅 ${next.name}을(를) 데려올 수 있어요!</div>` : '');
+  $('resultLoot').innerHTML = lootHtml(loot.got);
   $('resultSkills').innerHTML = ownedHtml(g.owned);
   $('result').classList.remove('hidden');
 }
 
 // buttons
-$('startBtn').onclick = () => { const b = $('startBtn').dataset.buy; if (b) buyHero(b); else startRun(); };
+$('startBtn').onclick = () => { const b = $('startBtn').dataset.buy; if (b) buyHero(b); else openModes(); };
+$('gearBtn').onclick = () => { sfx('click'); openGear(); };
+$('gearClose').onclick = () => { sfx('click'); $('gear').classList.add('hidden'); renderHome(); };
+$('modesClose').onclick = () => { sfx('click'); $('modes').classList.add('hidden'); };
 $('pauseBtn').onclick = () => { sfx('click'); openPause(); };
 $('resumeBtn').onclick = () => { sfx('click'); closePause(); };
 $('quitBtn').onclick = () => { sfx('click'); $('pause').classList.add('hidden'); game.state = 'dead'; endRun(); };
-$('againBtn').onclick = startRun;
+$('againBtn').onclick = () => startRun(game?.mode || meta.lastMode);
 $('homeBtn').onclick = () => { sfx('click'); goHome(); };
 $('talentBtn').onclick = () => { sfx('click'); openTalents(); };
 $('talentClose').onclick = () => { sfx('click'); $('talents').classList.add('hidden'); renderHome(); };
@@ -417,7 +459,7 @@ function frame(now) {
   } else if (mode === 'result') {
     viewDt = dt * 0.5;
   }
-  if (mode !== 'home') { const zt = window.__sh.zoom ?? (g.kind === 'boss' ? 1.12 : 1); stage.zoom += (zt - stage.zoom) * Math.min(1, realDt * 2.5); stage.menuK += (0 - stage.menuK) * Math.min(1, realDt * 2.5); }
+  if (mode !== 'home') { const zt = window.__sh.zoom ?? (g.kind === 'boss' ? 1.02 + (g.boss?.height || 3) * 0.042 : g.kind === 'horde' ? 1.06 : 1); stage.zoom += (zt - stage.zoom) * Math.min(1, realDt * 2.5); stage.menuK += (0 - stage.menuK) * Math.min(1, realDt * 2.5); }
   if (!meta.settings.shake) stage.shake = 0;
   view.update(viewDt, realDt);
   stage.render();
@@ -441,4 +483,5 @@ function frame(now) {
 // for automated checks
 window.__sh = { get game() { return game; }, get mode() { return mode; }, startRun, openCards: () => openCards(), meta, ALL,
   calls() { stage.setQuality("low"); return new Promise((r) => setTimeout(() => r(stage.renderer.info.render.calls), 300)); },
-  jump(chapter, room, kind) { game.chapter = chapter; game.room = room - 1; game.enterRoom(kind); pump(game.events); stage.focusZ = game.p.z; } };
+  jump(leg, room, kind) { game.leg = leg; game.chapter = game.chapterAt(leg); game.room = room - 1; game.enterRoom(kind); pump(game.events); stage.focusZ = game.p.z; },
+  openGear: () => openGear(), openModes: () => openModes(), save: () => save(meta) };

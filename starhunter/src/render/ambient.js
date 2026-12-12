@@ -7,6 +7,12 @@ const STYLES = [
   { color: '#fff3a0', color2: '#c8ff9a', size: 0.16, fall: -0.05, sway: 0.5, twinkle: 1, alpha: 0.95, additive: true },
   { color: '#ffb070', color2: '#ffe2b0', size: 0.12, fall: -0.35, sway: 0.7, twinkle: 0.6, alpha: 0.85, additive: true },
   { color: '#ffffff', color2: '#d8ecff', size: 0.14, fall: 0.9, sway: 0.6, twinkle: 0, alpha: 0.9, additive: false },
+  // crystal motes rising in the caves
+  { color: '#e0b8ff', color2: '#8fd8ff', size: 0.13, fall: -0.18, sway: 0.4, twinkle: 1, alpha: 0.95, additive: true },
+  // ash and sparks over the volcano
+  { color: '#ff8a3d', color2: '#ffd27a', size: 0.12, fall: -0.9, sway: 0.9, twinkle: 0.8, alpha: 0.95, additive: true },
+  // golden stardust in the garden
+  { color: '#ffe9a0', color2: '#bfd8ff', size: 0.15, fall: 0.25, sway: 0.5, twinkle: 1, alpha: 0.95, additive: true },
 ];
 
 function dotTexture() {

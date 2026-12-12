@@ -1,6 +1,7 @@
 // The DOM side: HUD bars, cards, shop, pause, results, home screen.
 import { ALL, RARITY, fusionParts } from '../game/skills.js';
-import { CHAPTERS, ROOMS_PER_CHAPTER, ROOM_TYPES, HEROES, TALENTS } from '../game/data.js';
+import { CHAPTERS, ROOMS_PER_CHAPTER, ROOM_TYPES, HEROES, TALENTS, MODES, BOSSES } from '../game/data.js';
+import { SLOTS, SLOT_KEYS, GRADES, BASES, itemStats, statText, mainValue, itemPower, power, wornStats, upgradeCost, salvageValue, itemName } from '../game/gear.js';
 import { icon, GLYPH } from './icons.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,7 +25,7 @@ export function createHud() {
     const key = g.chapter + ':' + g.room;
     if (key === lastRoomKey) return;
     lastRoomKey = key;
-    el.stageName.textContent = `${CHAPTERS[g.chapter].name} ${g.chapter + 1}-${g.room + 1}`;
+    el.stageName.textContent = g.endless ? `무한의 탑 ${g.floor}층 · ${CHAPTERS[g.chapter].name}` : `${CHAPTERS[g.chapter].name} ${g.chapter + 1}-${g.room + 1}`;
     let h = '';
     for (let i = 0; i < ROOMS_PER_CHAPTER; i++) {
       const cls = [i < g.room ? 'done' : i === g.room ? 'now' : '', i === 4 ? 'elite' : '', i === 9 ? 'boss' : ''].join(' ');
@@ -256,4 +257,117 @@ export function renderTalents(meta, onBuy) {
       <button data-id="${t.id}" ${maxed || meta.coins < cost ? 'disabled' : ''}>${maxed ? '최대' : `${coin}${cost}`}</button></div>`;
   }).join('');
   $('talentrow').querySelectorAll('button').forEach((b) => { b.onclick = () => onBuy(b.dataset.id); });
+}
+
+// ---------------------------------------------------------- where to go
+export function renderModes(meta, onPick) {
+  const land = (i) => {
+    const C = CHAPTERS[i];
+    return `<div class="land" style="--a:${C.sky[0]};--b:${C.sky[1]}"><i></i><b>${C.name}</b><small>${BOSSES[C.boss].name}</small></div>`;
+  };
+  $('modelist').innerHTML = Object.entries(MODES).map(([id, M]) => {
+    const locked = M.need && !meta.records[M.need].wins;
+    const R = meta.records[id];
+    const rec = id === 'endless' ? (R.room ? `최고 ${R.room}층` : '기록 없음') : R.wins ? `정복 ${R.wins}회` : R.room ? `최고 ${R.room}번 방` : '처음 도전';
+    const lands = M.route ? M.route.map(land).join('') : `<div class="loop">${CHAPTERS.map((C) => `<i style="--a:${C.sky[0]};--b:${C.sky[1]}" title="${C.name}"></i>`).join('')}<span>여섯 땅을 돌며 층마다 강해져요</span></div>`;
+    return `<button class="mode ${locked ? 'locked' : ''} ${meta.lastMode === id ? 'last' : ''}" style="--c:${M.color}" data-id="${id}" ${locked ? 'disabled' : ''}>
+      <div class="mtop"><h3>${M.name}</h3><span class="rec">${rec}</span></div>
+      <p>${M.sub}</p>
+      <div class="lands">${lands}</div>
+      ${locked ? `<div class="mlock">${GLYPH.lock}<span>1부를 정복하면 열려요</span></div>` : ''}
+    </button>`;
+  }).join('');
+  $('modelist').querySelectorAll('.mode:not(.locked)').forEach((b) => { b.onclick = () => onPick(b.dataset.id); });
+}
+
+// ---------------------------------------------------------- equipment
+const pctFmt = (k, v) => statText(k, v).replace(/^.*?\+/, '+');
+export function gearTile(it, { worn = false, sel = false, small = false } = {}) {
+  const G = GRADES[it.grade], B = BASES[it.base];
+  return `<button class="gtile ${sel ? 'sel' : ''} ${small ? 'small' : ''}" style="--c:${G.color}" data-id="${it.id}" title="${B.name}">
+    ${icon(B.icon, small ? 26 : 32)}<em>${it.lv}</em>${worn ? '<b class="worn">E</b>' : ''}${it.fresh ? '<i class="dot"></i>' : ''}</button>`;
+}
+export function lootHtml(items) {
+  if (!items.length) return '';
+  return `<h3>새 장비 ${items.length}개</h3><div class="lootrow">${items.map((it) => `<div class="lootit" style="--c:${GRADES[it.grade].color}">${gearTile(it, { small: true })}<span>${GRADES[it.grade].name}<br><b>${itemName(it)}</b></span></div>`).join('')}</div>`;
+}
+
+export function renderGear(meta, api) {
+  const g = meta.gear;
+  let sel = renderGear.sel ?? null, filter = renderGear.filter || 'all';
+  const worn = () => new Set(Object.values(g.equip));
+  const find = (id) => g.items.find((q) => q.id === id);
+  if (sel != null && !find(sel)) sel = null;
+
+  function draw() {
+    renderGear.sel = sel; renderGear.filter = filter;
+    const W = worn();
+    const total = wornStats(meta);
+    $('gearPower').textContent = power(total).toLocaleString();
+    $('gearCoins').textContent = meta.coins;
+    // worn slots
+    $('gearSlots').innerHTML = SLOT_KEYS.map((k) => {
+      const it = find(g.equip[k]);
+      return `<div class="gslot" data-slot="${k}">${it ? gearTile(it, { sel: sel === it.id }) : `<div class="gtile empty">${icon({ weapon: 'g_bow', armor: 'g_plate', ring: 'g_ring', charm: 'g_charm' }[k], 30)}</div>`}<span>${SLOTS[k].name}</span></div>`;
+    }).join('');
+    const keys = Object.keys(total).sort((a, b) => b.length - a.length).slice(0, 99);
+    $('gearSum').innerHTML = keys.length ? keys.map((k) => `<span>${statText(k, total[k])}</span>`).join('') : '<span class="none">장비를 끼면 여기에 능력치가 모여요</span>';
+    // bag
+    const tabs = [['all', '전체'], ...SLOT_KEYS.map((k) => [k, SLOTS[k].name])];
+    $('gearTabs').innerHTML = tabs.map(([k, n]) => `<button data-f="${k}" class="${filter === k ? 'on' : ''}">${n}</button>`).join('') + `<span class="cnt">${g.items.length}/60</span>`;
+    const list = g.items.filter((q) => filter === 'all' || BASES[q.base].slot === filter)
+      .sort((a, b) => (W.has(b.id) - W.has(a.id)) || b.grade - a.grade || itemPower(b) - itemPower(a));
+    $('gearBag').innerHTML = list.length ? list.map((it) => gearTile(it, { worn: W.has(it.id), sel: sel === it.id })).join('')
+      : '<p class="none">아직 장비가 없어요. 보스, 정예, 대군, 보물 상자에서 얻을 수 있어요.</p>';
+    detail();
+    $('gear').querySelectorAll('.gtile[data-id]').forEach((b) => { b.onclick = () => { sel = +b.dataset.id; const it = find(sel); if (it.fresh) { it.fresh = false; api.save(); } api.sfx('hover'); draw(); }; });
+    $('gearTabs').querySelectorAll('button').forEach((b) => { b.onclick = () => { filter = b.dataset.f; api.sfx('click'); draw(); }; });
+  }
+
+  function detail() {
+    const box = $('gearDetail');
+    const it = sel != null && find(sel);
+    if (!it) { box.innerHTML = '<p class="none">장비를 눌러 자세히 보세요</p>'; box.classList.add('empty'); return; }
+    box.classList.remove('empty');
+    const B = BASES[it.base], G = GRADES[it.grade];
+    const isWorn = g.equip[B.slot] === it.id;
+    const cur = find(g.equip[B.slot]);
+    const diff = cur && !isWorn ? itemPower(it) - itemPower(cur) : null;
+    const maxed = it.lv >= G.maxLv;
+    const cost = upgradeCost(it);
+    const stats = itemStats(it);
+    const lines = stats.map(([k, v], i) => {
+      const isTrait = it.trait && i === stats.length - 1;
+      const next = i === 0 && !maxed ? ` <small>→ ${pctFmt(k, mainValue(it, it.lv + 1))}</small>` : '';
+      return `<li class="${i === 0 ? 'main' : ''} ${isTrait ? 'trait' : ''}">${isTrait ? '<b>특성</b> ' : ''}${statText(k, v)}${next}</li>`;
+    }).join('');
+    box.style.setProperty('--c', G.color);
+    box.innerHTML = `<div class="ghead">${gearTile(it)}<div><span class="grade">${G.name} ${SLOTS[B.slot].name}</span><h3>${B.name}</h3>
+        <span class="glv">Lv ${it.lv}/${G.maxLv} · 전투력 ${itemPower(it).toLocaleString()}${diff != null ? ` <b class="${diff >= 0 ? 'up' : 'down'}">${diff >= 0 ? '▲' : '▼'}${Math.abs(diff)}</b>` : ''}</span></div></div>
+      <ul class="glines">${lines}</ul>
+      ${G.subs < 4 && !it.trait ? `<p class="hint2">${it.grade < 2 ? '영웅 등급 이상은 특별한 특성이 붙어요' : ''}</p>` : ''}
+      <div class="gbtns">
+        <button class="btn small ${isWorn ? 'ghost' : 'cta'}" id="gEquip">${isWorn ? '해제' : '착용'}</button>
+        <button class="btn small ghost" id="gUp" ${maxed || meta.coins < cost ? 'disabled' : ''}>${maxed ? '최대 레벨' : `강화 ${coin}${cost}`}</button>
+        <button class="btn small ghost danger" id="gSalv" ${isWorn ? 'disabled' : ''}>분해 +${salvageValue(it)}</button>
+      </div>`;
+    $('gEquip').onclick = () => {
+      if (isWorn) delete g.equip[B.slot]; else g.equip[B.slot] = it.id;
+      api.sfx('buy'); api.save(); draw();
+    };
+    $('gUp').onclick = () => {
+      if (maxed || meta.coins < cost) { api.sfx('nope'); return; }
+      meta.coins -= cost; it.lv++;
+      api.sfx('upgrade'); api.save(); api.refresh(); draw();
+      const t = $('gearDetail').querySelector('.ghead .gtile'); t?.classList.add('pop');
+    };
+    $('gSalv').onclick = () => {
+      if (isWorn) return;
+      meta.coins += salvageValue(it);
+      g.items = g.items.filter((q) => q !== it);
+      sel = null;
+      api.sfx('coin'); api.save(); api.refresh(); draw();
+    };
+  }
+  draw();
 }

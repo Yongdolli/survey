@@ -74,7 +74,8 @@
     <div class="home-bottom">
       <div class="heroes" id="heroes"></div>
       <div class="actions">
-        <button id="talentBtn" class="btn ghost">재능 강화</button>
+        <button id="talentBtn" class="btn ghost">재능</button>
+        <button id="gearBtn" class="btn ghost">장비</button>
         <button id="startBtn" class="btn cta">출발</button>
       </div>
       <div class="best" id="best"></div>
@@ -142,12 +143,44 @@
     </div>
   </div>
 
+  <div id="modes" class="modal hidden">
+    <div class="modal-in">
+      <h2>어디로 갈까요?</h2>
+      <p class="sub">같은 영웅, 같은 장비로 떠나요</p>
+      <div class="modelist" id="modelist"></div>
+      <button id="modesClose" class="btn ghost small">돌아가기</button>
+    </div>
+  </div>
+
+  <div id="gear" class="modal hidden">
+    <div class="modal-in gear-in">
+      <div class="gear-head">
+        <h2>장비</h2>
+        <div class="gpow"><small>전투력</small><b id="gearPower">0</b></div>
+        <div class="chip"><span class="g-ico"></span><b id="gearCoins">0</b></div>
+      </div>
+      <div class="gear-body">
+        <div class="gear-left">
+          <div class="gslots" id="gearSlots"></div>
+          <div class="gsum" id="gearSum"></div>
+          <div class="gdetail" id="gearDetail"></div>
+        </div>
+        <div class="gear-right">
+          <div class="gtabs" id="gearTabs"></div>
+          <div class="gbag" id="gearBag"></div>
+        </div>
+      </div>
+      <button id="gearClose" class="btn cta small">닫기</button>
+    </div>
+  </div>
+
   <div id="result" class="modal hidden">
     <div class="modal-in">
       <h2 id="resultTitle">쓰러졌어요</h2>
       <p class="sub" id="resultSub"></p>
       <div class="stats" id="resultStats"></div>
       <div class="earned" id="earned"></div>
+      <div class="resloot" id="resultLoot"></div>
       <div class="owned" id="resultSkills"></div>
       <div class="btnrow">
         <button id="againBtn" class="btn cta small">다시 도전</button>

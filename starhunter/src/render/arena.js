@@ -104,8 +104,11 @@ export class Arena {
     // the ring outside is a little darker so the arena reads as the play space
     const ringMat = fmat.clone(); ringMat.color = new THREE.Color(0.78, 0.78, 0.82);
     this.instanced(C.tile, ringMat, ring);
-    this.ground.material.color.set(C.night ? '#5d6aa0' : C.floorMat === 'sand' ? '#d9b07a' : '#7cc46a');
+    this.ground.material.color.set(C.ground || '#7cc46a');
     this.waterMat.color.set(C.water);
+    this.waterMat.emissive.set(C.waterGlow || '#1a6fa0');
+    this.waterGlow = C.lava ? 1.1 : C.waterGlow ? 0.8 : 0.3;
+    this.waterMat.opacity = C.lava ? 0.97 : 0.88;
 
     // a subtle grid of darker lines helps judge distances
     // props around the arena: dense beside it, thinning out further away
@@ -139,7 +142,7 @@ export class Arena {
       if (c === ROCK) {
         const h = hash(i * 3, j * 5);
         this.place(C.prop2, mat, x, z, { s: 1.75, sy: 1.9 + h * 0.6, rot: Math.floor(h * 4) * Math.PI / 2 });
-        if (h > 0.85) this.place(C.props.includes('snow-detail-crystal') ? 'snow-detail-crystal' : 'detail-crystal', mat, x, z, { s: 0.6, y: 0.7 });
+        if (h > (C.crystal ? 0.45 : 0.85)) this.place(C.props.includes('snow-detail-crystal') ? 'snow-detail-crystal' : 'detail-crystal', mat, x, z, { s: C.crystal ? 0.8 : 0.6, y: 0.7 });
       } else if (c === POT) {
         const g = new THREE.Group();
         const pot = new THREE.Mesh(this.potGeo, this.potMat);
@@ -246,7 +249,7 @@ export class Arena {
       g.stripMat.opacity = g.open * (0.25 + Math.sin(this.time * 4) * 0.12);
       g.light.intensity = g.open * 6;
     }
-    this.waterMat.emissiveIntensity = 0.3 + Math.sin(this.time * 1.6) * 0.08;
+    this.waterMat.emissiveIntensity = (this.waterGlow || 0.3) + Math.sin(this.time * 1.6) * 0.08;
   }
 }
 

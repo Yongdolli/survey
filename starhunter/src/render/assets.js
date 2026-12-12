@@ -87,6 +87,11 @@ export async function loadAssets() {
   // Canyon floor: grass turns to warm sand.
   mats.sand = std(recolor('td', (h, s, l) => (h >= 60 && h <= 170 && s > 0.18 ? [34, 0.38, Math.min(0.8, l * 1.12 + 0.05)] : null)));
   mats.autumn = std(recolor('td', (h, s, l) => (h >= 60 && h <= 170 && s > 0.18 ? [12 + (l * 60) % 30, Math.min(0.85, s * 1.15 + 0.1), Math.min(0.7, l * 1.02)] : null)));
+  const green = (h, s) => h >= 60 && h <= 170 && s > 0.18;
+  // part two: violet crystal caves, black basalt round the volcano, pale starlit stone in the garden
+  mats.crystal = std(recolor('td', (h, s, l) => (green(h, s) ? [266 + (l * 40) % 18, Math.min(0.55, s * 0.6 + 0.12), Math.min(0.56, l * 0.76)] : isOrange(h, s) ? [300, 0.6, Math.min(0.75, l + 0.05)] : null)));
+  mats.basalt = std(recolor('td', (h, s, l) => (green(h, s) ? [14, 0.16, Math.min(0.4, l * 0.48)] : (s < 0.15 && l > 0.3) ? [18, 0.12, l * 0.55] : null)));
+  mats.celestial = std(recolor('td', (h, s, l) => (green(h, s) ? [218 + (l * 50) % 22, Math.min(0.5, s * 0.65 + 0.12), Math.min(0.74, l * 0.98 + 0.04)] : isOrange(h, s) ? [46, 0.85, Math.min(0.75, l + 0.08)] : null)));
 }
 
 export function modelSize(name) { return models[name].size; }
