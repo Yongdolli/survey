@@ -1,5 +1,5 @@
 // The rules of a run. No rendering here: the view reads this state and the events it emits.
-import { ARENA_W as W, ARENA_H as H, ENEMIES, BOSSES, CHAPTERS, ROOMS_PER_CHAPTER, HEROES } from './data.js';
+import { ARENA_W as W, ARENA_H as H, ENEMIES, BOSSES, CHAPTERS, ROOMS_PER_CHAPTER, HEROES, AFFIXES } from './data.js';
 import { ALL, offerCards } from './skills.js';
 import { mulberry, makeLayout, makeSpawns, doorChoices, FLOOR, ROCK, WATER, POT, START } from './rooms.js';
 
@@ -18,6 +18,9 @@ export function newStats(hero, talents) {
     el: { fire: 0, ice: 0, bolt: 0, poison: 0 }, elemMul: 1, splash: 0,
     blades: 0, pets: 0, meteor: 0, dashTrail: 0, lifesteal: 0, shield: 0, dashMax: 1, dashRecharge: 1.5,
     focusMul: 2.5, focusPierce: false, nova: 0, xpMul: 1, magnet: 1.6, fx: {},
+    homing: 0, split: 0, execute: 0, firstHit: 0, bigMul: 1, taken: 1, comboAtk: 0, deathBoom: 0, thunder: 0, frostAura: 0,
+    dashShock: 0, thorns: 0, evade: 0, regen: 0, petMul: 1,
+    ultRate: 1 + 0.15 * (talents.ult || 0), goldMul: 1 + 0.1 * (talents.greed || 0),
   };
   hero.perk(s);
   return s;
@@ -32,7 +35,7 @@ export class Game {
     this.owned = {};
     this.p = { x: START.x, z: START.z, vx: 0, vz: 0, hp: this.s.maxHp, face: Math.PI, iframes: 0, dashT: 0, dashDx: 0, dashDz: -1,
       charges: this.s.dashMax, chargeT: 0, sinceDash: 9, focusReady: false, moving: false, shootCd: 0, queue: [], shootAnim: 0,
-      perfectUsed: false, shieldUp: false, revives: talents.revive ? 1 : 0, stormT: 0, hurtT: 0 };
+      perfectUsed: false, shieldUp: false, revives: talents.revive ? 1 : 0, stormT: 0, hurtT: 0, ult: 0, ultT: 0, ultKind: null };
     this.level = 1; this.xp = 0; this.xpNext = 30; this.pendingCards = 0; this.extraCards = [];
     this.gold = 0; this.kills = 0; this.roomsCleared = 0; this.bossesBeaten = 0;
     this.rerolls = talents.reroll || 0;
@@ -40,7 +43,7 @@ export class Game {
     this.time = 0; this.events = []; this.slow = 0; this.slowK = 1;
     this.combo = 0; this.comboT = 0;
     this.nextId = 1;
-    this.bladeAngle = 0; this.meteorT = 3; this.petT = 0;
+    this.bladeAngle = 0; this.meteorT = 3; this.petT = 0; this.thunderT = 2; this.rainT = 0;
     this.state = 'play';
     if (talents.start) this.extraCards.push({ reason: 'start' });
     this.enterRoom('fight');
@@ -50,8 +53,10 @@ export class Game {
   get atk() {
     let a = this.s.atk * this.s.atkMul;
     if (this.s.rage) a *= 1 + this.s.rage * (1 - this.p.hp / this.s.maxHp);
+    if (this.s.comboAtk) a *= 1 + Math.min(0.48, Math.floor(this.combo / 5) * this.s.comboAtk);
     return a;
   }
+  get petCount() { return this.s.pets + (this.p.ultKind === 'legion' && this.p.ultT > 0 ? 4 : 0); }
   get globalRoom() { return this.chapter * ROOMS_PER_CHAPTER + this.room; }
   get C() { return CHAPTERS[this.chapter]; }
 
@@ -63,7 +68,7 @@ export class Game {
     const layoutKind = kind === 'boss' ? 'boss' : ['spring', 'shop', 'treasure'].includes(kind) ? 'rest' : 'fight';
     this.grid = makeLayout(this.rng, layoutKind);
     this.enemies = []; this.arrows = []; this.bullets = []; this.bombs = []; this.lasers = []; this.hazards = [];
-    this.pickups = []; this.meteors = []; this.pending = [];
+    this.pickups = []; this.meteors = []; this.pending = []; this.zones = [];
     this.props = [];
     this.doors = [];
     this.cleared = false; this.clearT = 0;
@@ -129,8 +134,15 @@ export class Game {
       speed: def.speed * (elite ? 1.1 : 1), fly: !!def.fly, state: 'move', t: 0, cd: (def.cd || 2) * (0.5 + this.rng() * 0.6),
       face: 0, spawnT: delay, burn: 0, burnDps: 0, poison: 0, poisonT: 0, slowT: 0, freezeT: 0, frost: 0, flash: 0,
       dot: 0, dotT: 0.25, contactCd: 0, bladeCd: {}, hopT: this.rng(), aim: null, wob: this.rng() * TAU, minion,
-      boomCd: 0, height: def.height * (elite ? 1.25 : 1),
+      boomCd: 0, height: def.height * (elite ? 1.25 : 1), cdMul: 1, affix: [],
     };
+    if (elite) {
+      const keys = Object.keys(AFFIXES).filter((k) => !(k === 'split' && def.split));
+      const n = this.chapter >= 1 && this.rng() < 0.4 ? 2 : 1;
+      while (e.affix.length < n) { const k = keys[Math.floor(this.rng() * keys.length)]; if (!e.affix.includes(k)) e.affix.push(k); }
+      if (e.affix.includes('swift')) { e.speed *= 1.4; e.cdMul = 0.75; }
+      if (e.affix.includes('barrier')) { e.barrierMax = e.barrier = Math.round(hp * 0.35); }
+    }
     this.enemies.push(e);
     this.emit('spawn', { e });
     return e;
@@ -143,7 +155,7 @@ export class Game {
       id: this.nextId++, type: key, def: B, x: W / 2, z: 5.5, vx: 0, vz: 0, r: B.r, hp, maxHp: hp, elite: false, boss: true,
       contact: B.contact, speed: B.speed, fly: false, state: 'walk', t: 1.6, cd: 0, face: 0, spawnT: 1.2,
       burn: 0, burnDps: 0, poison: 0, poisonT: 0, slowT: 0, freezeT: 0, frost: 0, flash: 0, dot: 0, dotT: 0.25,
-      contactCd: 0, bladeCd: {}, patternI: 0, phase: 1, sub: 0, aim: null, height: B.height, wob: 0,
+      contactCd: 0, bladeCd: {}, patternI: 0, phase: 1, sub: 0, aim: null, height: B.height, wob: 0, cdMul: 1, affix: [],
     };
     this.enemies.push(e);
     this.boss = e;
@@ -311,6 +323,11 @@ export class Game {
         this.emit('heal', { amount: this.s.maxHp * 0.3 });
       }
     }
+    if (this.s.regen && this.kind !== 'boss') {
+      const amt = this.s.maxHp * this.s.regen;
+      this.p.hp = Math.min(this.s.maxHp, this.p.hp + amt);
+      this.emit('heal', { amount: amt });
+    }
     this.slow = 0.6; this.slowK = 0.3;
     this.emit('clear');
     for (const q of this.pickups) q.magnet = true;
@@ -325,6 +342,8 @@ export class Game {
     p.blinkT = Math.max(0, (p.blinkT || 0) - dt);
     p.stormT = Math.max(0, p.stormT - dt);
     p.shootAnim = Math.max(0, p.shootAnim - dt);
+    if (p.ultT > 0 && (p.ultT -= dt) <= 0) { p.ultT = 0; p.ultKind = null; }
+    if (input.ult && p.ult >= 1) this.useUlt();
     if (p.charges < s.dashMax) {
       p.chargeT += dt;
       if (p.chargeT >= s.dashRecharge) { p.chargeT = 0; p.charges++; this.emit('charge'); }
@@ -356,7 +375,13 @@ export class Game {
         p.trailT = 0.045;
         this.hazards.push({ x: p.x, z: p.z, t: 2.2, r: 0.6, dps: this.atk * 0.7, tick: 0 });
       }
-      if (p.dashT <= 0) { p.sinceDash = 0; p.focusReady = true; }
+      if (p.dashT <= 0) {
+        p.sinceDash = 0; p.focusReady = true;
+        if (s.dashShock) {
+          for (const e of this.enemies) if (!e.dead && !e.hidden && e.spawnT <= 0 && dist(e, p) < 1.9 + e.r) this.push(e, p, 7);
+          this.explode(p.x, p.z, 1.9, this.atk * 1.2, '#bff8ff', 'shock');
+        }
+      }
       this.collide(p, P_R);
       p.moving = true;
       return;
@@ -365,8 +390,14 @@ export class Game {
     if (p.sinceDash > FOCUS_WINDOW) p.focusReady = false;
 
     const k = Math.min(1, dt * 18);
-    p.vx += (mx * s.speed - p.vx) * k;
-    p.vz += (mz * s.speed - p.vz) * k;
+    // webs and frost auras slow you down
+    let spd = s.speed;
+    p.webbed = this.zones.some((z) => z.kind === 'web' && Math.hypot(z.x - p.x, z.z - p.z) < z.r);
+    p.chilled = this.enemies.some((e) => !e.dead && e.affix?.includes('frost') && dist(e, p) < 2.6);
+    if (p.webbed) spd *= 0.55;
+    if (p.chilled) spd *= 0.7;
+    p.vx += (mx * spd - p.vx) * k;
+    p.vz += (mz * spd - p.vz) * k;
     p.x += p.vx * dt; p.z += p.vz * dt;
     this.collide(p, P_R);
     p.moving = moving;
@@ -379,9 +410,10 @@ export class Game {
     p.shootCd -= dt;
     const target = this.target();
     if (target && !moving) p.face = Math.atan2(target.x - p.x, target.z - p.z);
-    const canShoot = target && !this.cleared && (!moving || s.runShot > 0);
+    const barrage = p.ultKind === 'barrage' && p.ultT > 0;
+    const canShoot = target && !this.cleared && (!moving || s.runShot > 0 || barrage);
     if (canShoot && p.shootCd <= 0) {
-      const rate = moving ? s.aps * s.runShot : s.aps;
+      const rate = (moving && !barrage ? s.aps * s.runShot : s.aps) * (barrage ? 3 : 1);
       p.shootCd = 1 / rate;
       const focus = p.focusReady && !moving;
       p.focusReady = false;
@@ -400,7 +432,7 @@ export class Game {
   target() {
     let best = null, bd = 1e9;
     for (const e of this.enemies) {
-      if (e.dead || e.spawnT > 0) continue;
+      if (e.dead || e.spawnT > 0 || e.hidden) continue;
       let d = dist(e, this.p);
       if (!this.sight(this.p, e)) d += 6;
       if (d < bd) { bd = d; best = e; }
@@ -417,8 +449,7 @@ export class Game {
     for (let i = 1; i <= s.diag; i++) { dirs.push({ a: a + 0.42 * i, off: 0 }); dirs.push({ a: a - 0.42 * i, off: 0 }); }
     for (let i = 0; i < s.side; i++) { dirs.push({ a: a + Math.PI / 2, off: (i - (s.side - 1) / 2) * 0.3 }); dirs.push({ a: a - Math.PI / 2, off: (i - (s.side - 1) / 2) * 0.3 }); }
     for (let i = 0; i < s.back; i++) dirs.push({ a: a + Math.PI, off: (i - (s.back - 1) / 2) * 0.3 });
-    const isOrb = this.hero.id === 'nova', isGun = this.hero.id === 'rex';
-    const speed = isOrb ? 10 : isGun ? 19 : 16;
+    const kind = this.hero.shot || 'arrow', speed = this.hero.speed || 16;
     for (const d of dirs) {
       const vx = Math.sin(d.a), vz = Math.cos(d.a);
       const crit = focus || this.rng() < s.crit;
@@ -426,8 +457,13 @@ export class Game {
       this.arrows.push({
         x: p.x + vz * d.off + vx * 0.3, z: p.z - vx * d.off + vz * 0.3, vx: vx * speed, vz: vz * speed, dmg, crit, focus,
         pierce: s.pierce + (focus ? (s.focusPierce ? 99 : 2) : 0), bounce: s.wallBounce, rico: s.ricochet, hit: new Set(),
-        size: s.arrowSize * (focus ? 1.6 : 1), life: 2.2, kind: isOrb ? 'orb' : isGun ? 'bullet' : 'arrow',
+        size: s.arrowSize * (focus ? 1.6 : 1), life: 2.2, kind,
       });
+      if (kind === 'moon') {
+        // the blade turns back just past the target
+        const a2 = this.arrows[this.arrows.length - 1];
+        a2.out = clamp(dist(p, target) / speed + 0.08, 0.25, 0.85); a2.pierce = 99; a2.dmg *= 0.8; a2.life = 3;
+      }
     }
     p.shootAnim = 0.25;
     this.emit('shoot', { focus });
@@ -435,30 +471,87 @@ export class Game {
   }
 
   hurt(dmg, src) {
-    const p = this.p;
+    const p = this.p, s = this.s;
     if (p.iframes > 0 || this.state !== 'play') return;
     if (p.shieldUp) {
       p.shieldUp = false; p.iframes = 0.7;
       this.emit('block', { x: p.x, z: p.z });
       return;
     }
-    dmg = Math.round(dmg);
-    p.hp -= dmg; p.iframes = 0.9; p.hurtT = 0.3; p.blinkT = 0.9;
+    if (s.evade && this.rng() < s.evade) {
+      p.iframes = 0.5;
+      this.emit('evade', { x: p.x, z: p.z });
+      return;
+    }
+    dmg = Math.round(dmg * s.taken);
+    p.hp -= dmg; p.iframes = s.fx.fortress ? 1.4 : 0.9; p.hurtT = 0.3; p.blinkT = p.iframes;
     this.combo = 0;
     this.emit('hurt', { amount: dmg, x: p.x, z: p.z });
+    const att = src?.owner || src;
+    if (att?.affix?.includes('vampire') && !att.dead) { att.hp = Math.min(att.maxHp, att.hp + att.maxHp * 0.1); this.emit('leech', { x: att.x, z: att.z }); }
+    if (s.thorns) this.explode(p.x, p.z, 2.3, this.atk * s.thorns, '#c9ff7a', 'thorns');
     if (src) { const d = Math.hypot(p.x - src.x, p.z - src.z) || 1; p.vx += ((p.x - src.x) / d) * 6; p.vz += ((p.z - src.z) / d) * 6; }
-    if (p.hp <= 0) {
-      if (p.revives > 0) {
-        p.revives--; p.hp = this.s.maxHp * 0.5; p.iframes = 2.5;
-        for (const b of this.bullets) b.dead = true;
-        this.emit('revive', { x: p.x, z: p.z });
-        for (const e of this.enemies) this.push(e, p, 4);
-      } else {
-        p.hp = 0; this.state = 'dead';
-        this.emit('dead');
+    this.checkDeath();
+  }
+
+  // poison clouds wear you down without the usual knock and blink
+  drain(amount) {
+    const p = this.p;
+    if (this.state !== 'play' || p.dashT > 0) return;
+    amount *= this.s.taken;
+    p.hp -= amount;
+    p.drainAcc = (p.drainAcc || 0) + amount;
+    if (p.drainAcc >= 8) { this.emit('drain', { amount: Math.round(p.drainAcc), x: p.x, z: p.z }); p.drainAcc = 0; this.combo = 0; }
+    this.checkDeath();
+  }
+
+  checkDeath() {
+    const p = this.p;
+    if (p.hp > 0) return;
+    if (p.revives > 0) {
+      p.revives--; p.hp = this.s.maxHp * 0.5; p.iframes = 2.5;
+      for (const b of this.bullets) b.dead = true;
+      this.zones.length = 0;
+      this.emit('revive', { x: p.x, z: p.z });
+      for (const e of this.enemies) this.push(e, p, 4);
+    } else {
+      p.hp = 0; this.state = 'dead';
+      this.emit('dead');
+    }
+  }
+
+  // ------------------------------------------------------------ hero ultimates
+  useUlt() {
+    const p = this.p, h = this.hero.id;
+    p.ult = 0; p.iframes = Math.max(p.iframes, 0.6);
+    this.emit('ult', { hero: h });
+    this.emit('hitstop', { t: 0.12 });
+    const live = () => this.enemies.filter((e) => !e.dead && e.spawnT <= 0 && !e.hidden);
+    if (h === 'ria') { p.ultKind = 'rain'; p.ultT = 3; this.rainT = 0; }
+    else if (h === 'nova') {
+      for (const b of this.bullets) b.dead = true;
+      this.explode(p.x, p.z, 4.6, this.atk * 6, '#b9a6ff', 'nova');
+      for (const e of live()) if (!e.boss) { e.freezeT = 2.4; this.emit('freeze', { e }); } else e.slowT = 3;
+    } else if (h === 'kai') {
+      const t = this.target();
+      const a = t ? Math.atan2(t.x - p.x, t.z - p.z) : p.face;
+      for (const o of [-0.2, 0, 0.2]) {
+        this.arrows.push({ x: p.x, z: p.z, vx: Math.sin(a + o) * 15, vz: Math.cos(a + o) * 15, dmg: this.atk * 5, crit: true, focus: true,
+          pierce: 99, bounce: 2, rico: 0, hit: new Set(), size: 2.6, life: 2.2, kind: 'spear', volt: true });
+      }
+    } else if (h === 'rex') { p.ultKind = 'barrage'; p.ultT = 4; }
+    else if (h === 'mira') { p.ultKind = 'legion'; p.ultT = 8; }
+    else if (h === 'luna') {
+      p.ultKind = 'eclipse'; p.ultT = 6;
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * TAU;
+        this.arrows.push({ x: p.x, z: p.z, vx: Math.sin(a) * 13, vz: Math.cos(a) * 13, dmg: this.atk * 1.6, crit: false, focus: false,
+          pierce: 99, bounce: 0, rico: 0, hit: new Set(), size: 1.3, life: 1.6, kind: 'moon', out: 0.5 });
       }
     }
   }
+
+  chargeUlt(k) { this.p.ult = Math.min(1, this.p.ult + k * this.s.ultRate); }
 
   // ------------------------------------------------------------ enemies
   push(e, from, force) {
@@ -484,7 +577,10 @@ export class Game {
     const toP = [(p.x - e.x) / (d || 1), (p.z - e.z) / (d || 1)];
     const def = e.def;
     let mvx = 0, mvz = 0, sp = e.speed * slow;
-    e.t -= dt; e.cd -= dt * slow;
+    const frenzy = e.affix.includes('frenzy') && e.hp < e.maxHp * 0.5;
+    if (frenzy) sp *= 1.35;
+    if (e.barrierMax && e.barrier < e.barrierMax && this.time - (e.lastHit || 0) > 4) e.barrier = Math.min(e.barrierMax, e.barrier + e.barrierMax * 0.3 * dt);
+    e.t -= dt; e.cd -= dt * slow * e.cdMul * (frenzy ? 1.6 : 1);
 
     if (e.boss) { this.updateBoss(e, dt, slow, d, toP); }
     else switch (def.ai) {
@@ -565,22 +661,109 @@ export class Game {
         if (e.goal) { const gx = e.goal[0] - e.x, gz = e.goal[1] - e.z, gl = Math.hypot(gx, gz); if (gl > 0.3) { mvx = gx / gl; mvz = gz / gl; } }
         break;
       }
+      case 'lunge':
       case 'charger': {
+        const L = def.ai === 'lunge' ? { wind: 0.5, go: 0.3, sp: 12, range: 3.9, rec: 0.55 } : { wind: 0.75, go: 0.7, sp: 10, range: 7, rec: 0.6 };
         if (e.state === 'wind') {
-          if (e.t <= 0) { e.state = 'charge'; e.t = 0.7; }
+          if (e.t <= 0) { e.state = 'charge'; e.t = L.go; }
         } else if (e.state === 'charge') {
-          sp = 10; mvx = Math.sin(e.aim); mvz = Math.cos(e.aim);
+          sp = L.sp; mvx = Math.sin(e.aim); mvz = Math.cos(e.aim);
           const bx = e.x, bz = e.z;
           e.x += mvx * sp * dt; e.z += mvz * sp * dt;
           this.collide(e, e.r);
           const stuck = Math.hypot(e.x - bx, e.z - bz) < sp * dt * 0.4;
-          if (e.t <= 0 || stuck) { e.state = 'stun'; e.t = stuck ? 1.1 : 0.6; if (stuck) this.emit('thud', { x: e.x, z: e.z }); }
+          if (e.t <= 0 || stuck) { e.state = 'stun'; e.t = stuck ? 1.1 : L.rec; if (stuck) this.emit('thud', { x: e.x, z: e.z }); }
           mvx = mvz = 0;
         } else if (e.state === 'stun') {
           if (e.t <= 0) { e.state = 'move'; e.cd = def.cd; }
         } else {
           [mvx, mvz] = this.steer(e); sp *= 0.8;
-          if (e.cd <= 0 && d < 7 && this.sight(e, p)) { e.state = 'wind'; e.t = 0.75; e.aim = Math.atan2(p.x - e.x, p.z - e.z); }
+          if (e.cd <= 0 && d < L.range && this.sight(e, p)) { e.state = 'wind'; e.t = L.wind; e.aim = Math.atan2(p.x - e.x, p.z - e.z); }
+        }
+        break;
+      }
+      case 'spore': {
+        [mvx, mvz] = this.steer(e);
+        if (e.cd <= 0) { e.cd = def.cd; e.castAnim = 0.5; this.zone('spore', e.x, e.z, 1.35, 4.5, def.bullet); }
+        break;
+      }
+      case 'weaver': {
+        [mvx, mvz] = this.steer(e);
+        e.wob += dt * 5;
+        const side = Math.sin(e.wob) * 0.8;
+        const ox = mvx, oz = mvz;
+        mvx = ox - oz * side; mvz = oz + ox * side;
+        if (e.cd <= 0) { e.cd = def.cd; if (this.zones.filter((z) => z.kind === 'web').length < 8) this.zone('web', e.x, e.z, 0.95, 6, 0); }
+        break;
+      }
+      case 'kamikaze': {
+        if (e.state === 'fuse') {
+          if (e.t <= 0) { e.xpless = true; this.kill(e); return; }
+        } else {
+          mvx = toP[0]; mvz = toP[1];
+          e.wob += dt * 4; mvx += Math.sin(e.wob) * 0.3;
+          if (d < 1.5) {
+            e.state = 'fuse'; e.t = 0.8;
+            this.bombs.push({ x: e.x, z: e.z, sx: e.x, sz: e.z, r: 1.5, dmg: def.bullet * this.C.dmgMul * (1 + this.room * 0.04), t: 0.8, total: 0.8, self: true });
+          }
+        }
+        break;
+      }
+      case 'guard': {
+        [mvx, mvz] = this.steer(e);
+        break;
+      }
+      case 'healer': {
+        if (d > 7 || !this.sight(e, p)) [mvx, mvz] = this.steer(e);
+        else if (d < 4.5) { mvx = -toP[0]; mvz = -toP[1]; }
+        if (e.cd <= 0) {
+          e.cd = def.cd; e.castAnim = 0.6;
+          let healed = 0;
+          for (const q of this.enemies) {
+            if (q.dead || q === e || q.boss || q.spawnT > 0 || q.hp >= q.maxHp || dist(q, e) > 3.8) continue;
+            q.hp = Math.min(q.maxHp, q.hp + q.maxHp * 0.22); healed++;
+          }
+          this.emit('healpulse', { x: e.x, z: e.z, r: 3.8, healed });
+          if (this.sight(e, p)) for (const o of [-0.2, 0, 0.2]) this.fire(e, Math.atan2(p.x - e.x, p.z - e.z) + o, 5, 45);
+        }
+        break;
+      }
+      case 'sniper': {
+        if (e.state === 'aim') {
+          if (e.t > 0.35) e.aim = Math.atan2(p.x - e.x, p.z - e.z);
+          if (e.t <= 0) { this.fire(e, e.aim, 15, def.bullet, { r: 0.16, kind: 'snipe' }); e.state = 'move'; e.cd = def.cd; this.emit('snipe', { x: e.x, z: e.z }); }
+        } else {
+          if (d > 9 || !this.sight(e, p)) [mvx, mvz] = this.steer(e);
+          else if (d < 5) { mvx = -toP[0]; mvz = -toP[1]; }
+          if (e.cd <= 0 && this.sight(e, p) && d < 11) { e.state = 'aim'; e.t = 1.25; e.aim = Math.atan2(p.x - e.x, p.z - e.z); }
+        }
+        break;
+      }
+      case 'phase': {
+        if (e.state === 'fade') {
+          if (e.t <= 0) { e.state = 'hidden'; e.hidden = true; e.t = 1.0; }
+        } else if (e.state === 'hidden') {
+          if (e.t <= 0) {
+            for (let k = 0; k < 8; k++) {
+              const a = this.rng() * TAU, r = 2.6 + this.rng() * 0.9;
+              const x = clamp(p.x + Math.cos(a) * r, 0.8, W - 0.8), z = clamp(p.z + Math.sin(a) * r, 0.8, H - 0.8);
+              e.x = x; e.z = z;
+              if (Math.hypot(x - p.x, z - p.z) > 2) break;
+            }
+            e.state = 'appear'; e.hidden = false; e.t = 0.45;
+            this.emit('ghost', { x: e.x, z: e.z });
+          }
+        } else if (e.state === 'appear') {
+          if (e.t <= 0) {
+            const a0 = Math.atan2(p.x - e.x, p.z - e.z);
+            for (const o of e.elite ? [-0.5, -0.25, 0, 0.25, 0.5] : [-0.3, -0.15, 0, 0.15, 0.3]) this.fire(e, a0 + o, 5.2, def.bullet);
+            e.state = 'move'; e.cd = def.cd;
+          }
+        } else {
+          e.wob += dt * 2;
+          const want = d > 3.2 ? 1 : -0.4;
+          mvx = toP[0] * want - toP[1] * Math.sin(e.wob) * 0.8; mvz = toP[1] * want + toP[0] * Math.sin(e.wob) * 0.8;
+          if (e.cd <= 0) { e.state = 'fade'; e.t = 0.45; }
         }
         break;
       }
@@ -589,14 +772,15 @@ export class Game {
       e.x += mvx * sp * dt; e.z += mvz * sp * dt;
       e.face = Math.atan2(mvx, mvz);
     }
-    if (['aim', 'wind'].includes(e.state) || def.ai === 'turret') e.face = Math.atan2(p.x - e.x, p.z - e.z);
+    if (['aim', 'wind'].includes(e.state) || def.ai === 'turret' || def.ai === 'guard') e.face = Math.atan2(p.x - e.x, p.z - e.z);
+    if (def.ai === 'sniper' && e.state === 'aim') e.face = e.aim;
     if (e.throwAnim) e.throwAnim = Math.max(0, e.throwAnim - dt);
     if (e.castAnim) e.castAnim = Math.max(0, e.castAnim - dt);
     e.moving = !!(mvx || mvz);
     if (!e.fly) this.collide(e, e.r); else { e.x = clamp(e.x, 0.3, W - 0.3); e.z = clamp(e.z, 0.3, H - 0.3); }
 
     // touching the player
-    if (d < e.r + P_R + 0.05) {
+    if (d < e.r + P_R + 0.05 && !e.hidden && def.contact) {
       if (this.p.dashT > 0) this.nearMiss();
       else if (e.contactCd <= 0) { this.hurt(e.contact * (e.state === 'charge' ? 1.5 : 1), e); e.contactCd = 0.8; }
     }
@@ -609,7 +793,7 @@ export class Game {
       if (a.dead || a.spawnT > 0) continue;
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j];
-        if (b.dead || b.spawnT > 0 || a.fly !== b.fly) continue;
+        if (b.dead || b.spawnT > 0 || a.fly !== b.fly || a.hidden || b.hidden) continue;
         const dx = b.x - a.x, dz = b.z - a.z, rr = a.r + b.r;
         const d2 = dx * dx + dz * dz;
         if (d2 >= rr * rr || d2 < 1e-6) continue;
@@ -624,7 +808,12 @@ export class Game {
   fire(e, a, speed, dmg, o = {}) {
     const C = this.C;
     this.bullets.push({ x: e.x + Math.sin(a) * (e.r * 0.8), z: e.z + Math.cos(a) * (e.r * 0.8), vx: Math.sin(a) * speed, vz: Math.cos(a) * speed,
-      r: o.r || 0.18, dmg: dmg * C.dmgMul * (1 + this.room * 0.04), life: o.life || 6, kind: o.kind || 'orb', ...o });
+      r: o.r || 0.18, dmg: dmg * C.dmgMul * (1 + this.room * 0.04), life: o.life || 6, kind: o.kind || 'orb', owner: e, ...o });
+  }
+  // patches on the floor that hurt or slow the player
+  zone(kind, x, z, r, t, dps) {
+    this.zones.push({ kind, x, z, r, t, total: t, dps: dps * this.C.dmgMul * (1 + this.room * 0.04) });
+    if (kind === 'spore') this.emit('puff', { x, z, r });
   }
   bomb(e, x, z, r, dmg, delay) {
     x = clamp(x, 0.5, W - 0.5); z = clamp(z, 0.5, H - 0.5);
@@ -785,12 +974,33 @@ export class Game {
       if (a.dead) continue;
       a.life -= dt;
       if (a.life <= 0) { a.dead = true; continue; }
+      if (a.kind === 'moon') {
+        // crescent blades fly out, then turn back to the thrower
+        if (!a.back) { a.out -= dt; if (a.out <= 0) { a.back = true; a.hit.clear(); } }
+        else {
+          const dx = this.p.x - a.x, dz = this.p.z - a.z, d = Math.hypot(dx, dz) || 1;
+          const sp = Math.max(9, Math.hypot(a.vx, a.vz));
+          a.vx += ((dx / d) * sp - a.vx) * Math.min(1, dt * 7); a.vz += ((dz / d) * sp - a.vz) * Math.min(1, dt * 7);
+          if (d < 0.45) { a.dead = true; continue; }
+        }
+      } else if (s.homing && a.kind !== 'pet' && (!a.child || s.fx.seeker)) {
+        const t = this.nearest(a, 5, a.hit);
+        if (t) {
+          const want = Math.atan2(t.x - a.x, t.z - a.z), cur = Math.atan2(a.vx, a.vz);
+          let da = Math.atan2(Math.sin(want - cur), Math.cos(want - cur));
+          da = clamp(da, -s.homing * dt, s.homing * dt);
+          const sp = Math.hypot(a.vx, a.vz);
+          a.vx = Math.sin(cur + da) * sp; a.vz = Math.cos(cur + da) * sp;
+        }
+      }
       const steps = 3;
       for (let k = 0; k < steps && !a.dead; k++) {
         const nx = a.x + a.vx * dt / steps, nz = a.z + a.vz * dt / steps;
         const c = this.cell(nx, nz);
         if (c === ROCK || c === POT) {
           if (c === POT) this.breakPot(nx, nz);
+          if (a.kind === 'moon' && !a.back) { a.back = true; a.hit.clear(); break; }
+          if (a.kind === 'moon') { a.x = nx; a.z = nz; continue; }
           if (a.bounce > 0 && c === ROCK) {
             a.bounce--;
             if (s.fx.pinball) a.dmg *= 1.3;
@@ -809,10 +1019,10 @@ export class Game {
         a.x = nx; a.z = nz;
         const hr = 0.12 * a.size;
         for (const e of this.enemies) {
-          if (e.dead || e.spawnT > 0 || a.hit.has(e.id)) continue;
+          if (e.dead || e.spawnT > 0 || e.hidden || a.hit.has(e.id)) continue;
           if (Math.hypot(e.x - a.x, e.z - a.z) > e.r + hr) continue;
           a.hit.add(e.id);
-          this.arrowHit(a, e);
+          if (this.arrowHit(a, e) === 'blocked') { a.dead = true; break; }
           if (a.rico > 0) {
             const next = this.nearest(e, 4.5, a.hit);
             if (next) {
@@ -836,25 +1046,56 @@ export class Game {
   nearest(from, range, exclude) {
     let best = null, bd = range;
     for (const e of this.enemies) {
-      if (e.dead || e.spawnT > 0 || e === from || exclude?.has(e.id)) continue;
+      if (e.dead || e.spawnT > 0 || e.hidden || e === from || exclude?.has(e.id)) continue;
       const d = dist(e, from);
       if (d < bd) { bd = d; best = e; }
     }
     return best;
   }
 
+  // bonus damage from skills that care about the target
+  mods(e, dmg) {
+    const s = this.s, p = this.p;
+    let k = 1;
+    if (s.firstHit && e.hp >= e.maxHp) k *= 1 + s.firstHit;
+    if (s.execute && e.hp < e.maxHp * s.execute) k *= 2;
+    if (e.elite || e.boss) k *= s.bigMul;
+    if (p.ultKind === 'eclipse' && p.ultT > 0) k *= 1.6;
+    return dmg * k;
+  }
+
   arrowHit(a, e) {
     const s = this.s;
-    if (a.kind === 'pet') { this.damage(e, a.dmg, { crit: false }); return; }
+    // shield bearers stop shots that come at them from the front
+    if (e.def.shield && !a.focus && e.freezeT <= 0) {
+      const sp = Math.hypot(a.vx, a.vz) || 1;
+      if ((a.vx / sp) * Math.sin(e.face) + (a.vz / sp) * Math.cos(e.face) < -0.45) {
+        this.emit('shieldblock', { x: a.x, z: a.z });
+        return 'blocked';
+      }
+    }
+    if (a.kind === 'pet') { this.damage(e, this.mods(e, a.dmg), { crit: false }); return; }
     if (s.headshot && !e.boss && !e.elite && this.rng() < s.headshot) {
       this.damage(e, e.hp + 1, { crit: true, label: '급소!' });
       return;
     }
     const wasFrozen = e.freezeT > 0;
-    this.damage(e, a.dmg, { crit: a.crit, focus: a.focus });
+    const executing = s.execute && e.hp < e.maxHp * s.execute;
+    this.damage(e, this.mods(e, a.dmg), { crit: a.crit, focus: a.focus });
+    if (executing && e.dead && s.fx.reaper) { this.p.hp = Math.min(s.maxHp, this.p.hp + s.maxHp * 0.02); }
     if (!e.boss && s.knock) this.push(e, { x: e.x - a.vx, z: e.z - a.vz }, s.knock * 6);
     if (this.hero.id === 'nova') this.splash(a, e);
+    if (a.volt) this.chain(e, a.dmg * 0.6);
     this.applyElements(e, a.dmg, wasFrozen);
+    if (s.split && !a.child && a.kind !== 'moon') {
+      const cur = Math.atan2(a.vx, a.vz), sp = Math.hypot(a.vx, a.vz);
+      const n = s.split, spread = 0.6;
+      for (let i = 0; i < n; i++) {
+        const ang = cur + (n === 1 ? 0 : -spread + (2 * spread * i) / (n - 1));
+        this.arrows.push({ x: e.x, z: e.z, vx: Math.sin(ang) * sp, vz: Math.cos(ang) * sp, dmg: a.dmg * 0.5, crit: false, focus: false,
+          pierce: 0, bounce: 0, rico: 0, hit: new Set([e.id]), size: a.size * 0.7, life: 0.9, kind: a.kind === 'spear' ? 'arrow' : a.kind, child: true });
+      }
+    }
   }
 
   splash(a, center) {
@@ -914,8 +1155,8 @@ export class Game {
 
   explode(x, z, r, dmg, color, kind = 'boom') {
     for (const q of this.enemies) {
-      if (q.dead || q.spawnT > 0) continue;
-      if (Math.hypot(q.x - x, q.z - z) < r + q.r) this.damage(q, dmg, { color, small: true });
+      if (q.dead || q.spawnT > 0 || q.hidden) continue;
+      if (Math.hypot(q.x - x, q.z - z) < r + q.r) this.damage(q, this.mods(q, dmg), { color, small: true });
     }
     this.emit('explode', { x, z, r, color, kind });
   }
@@ -936,9 +1177,17 @@ export class Game {
   }
 
   damage(e, amount, o = {}) {
-    if (e.dead || e.spawnT > 0) return;
+    if (e.dead || e.spawnT > 0 || e.hidden) return;
     amount = Math.max(1, Math.round(amount));
     if (e.freezeT > 0) amount = Math.round(amount * 1.2);
+    e.lastHit = this.time;
+    if (e.barrier > 0) {
+      const soak = Math.min(e.barrier, amount);
+      e.barrier -= soak; amount -= soak;
+      if (e.barrier <= 0) this.emit('barrierbreak', { x: e.x, z: e.z });
+      if (amount <= 0) { e.flash = 0.6; this.emit('dmg', { x: e.x, z: e.z, h: e.height, amount: soak, color: '#7fb8ff', small: true }); return; }
+    }
+    if (e.boss) this.chargeUlt((amount / e.maxHp) * 0.9);
     e.hp -= amount;
     if (!o.dot) e.flash = 1;
     this.emit('dmg', { x: e.x, z: e.z, h: e.height, amount, crit: o.crit, focus: o.focus, color: o.color, small: o.small, label: o.label });
@@ -953,7 +1202,22 @@ export class Game {
     if ([5, 10, 20, 30, 50].includes(this.combo)) this.emit('combo', { n: this.combo });
     const s = this.s;
     if (s.lifesteal) this.p.hp = Math.min(s.maxHp, this.p.hp + s.maxHp * s.lifesteal);
+    if (!e.boss) this.chargeUlt(e.elite ? 0.2 : e.xpless ? 0.015 : 0.045);
     this.emit('kill', { e });
+    if (s.deathBoom && !e.boss) {
+      const r = s.fx.chainfire ? 2.1 : 1.4;
+      this.explode(e.x, e.z, r, this.atk * 0.55 * s.deathBoom, '#ffb04a', 'chain');
+      if (s.fx.chainfire) this.hazards.push({ x: e.x, z: e.z, t: 2.5, r: 1.0, dps: this.atk * 0.8, tick: 0 });
+    }
+    if (e.def.ai === 'spore') this.zone('spore', e.x, e.z, 1.6, 4, e.def.bullet);
+    if (e.affix.includes('explosive')) {
+      for (let i = 0; i < 12; i++) this.fire(e, (i / 12) * TAU, 4.2, 60);
+      this.emit('explode', { x: e.x, z: e.z, r: 1.4, color: '#ff7a2f', kind: 'bomb', enemy: true });
+    }
+    if (e.affix.includes('split')) for (let k = 0; k < 2; k++) {
+      const q = this.spawn(e.type, clamp(e.x + (k ? 0.6 : -0.6), 0.5, W - 0.5), e.z, { delay: 0.1 });
+      q.vx = (k ? 1 : -1) * 4;
+    }
     if (e.elite || e.boss) this.emit('hitstop', { t: e.boss ? 0.25 : 0.1 });
     if (s.fx.plague && e.poison > 0) {
       for (const q of this.enemies) {
@@ -1059,6 +1323,11 @@ export class Game {
       }
     }
     this.bombs = this.bombs.filter((m) => !m.dead);
+    for (const z of this.zones) {
+      z.t -= dt;
+      if (z.kind === 'spore' && Math.hypot(z.x - p.x, z.z - p.z) < z.r + P_R * 0.5) this.drain(z.dps * dt);
+    }
+    this.zones = this.zones.filter((z) => z.t > 0);
     for (const L of this.lasers) {
       if (L.owner.dead) { L.dead = true; continue; }
       if (L.warn > 0) { L.warn -= dt; continue; }
@@ -1096,17 +1365,18 @@ export class Game {
         for (const b of this.bullets) if (!b.dead && b.kind === 'orb' && Math.hypot(b.x - bx, b.z - bz) < b.r + 0.25) { b.dead = true; this.emit('spark', { x: b.x, z: b.z }); }
       }
     }
-    if (s.pets && !this.cleared) {
+    const pets = this.petCount;
+    if (pets && !this.cleared) {
       this.petT -= dt;
       if (this.petT <= 0) {
-        this.petT = 1.0 / s.pets;
+        this.petT = 1.0 / pets;
         const t = this.target();
         if (t) {
-          const n = Math.floor(this.time * 7) % s.pets;
-          const a0 = this.time * 1.5 + (n / s.pets) * TAU;
+          const n = Math.floor(this.time * 7) % pets;
+          const a0 = this.time * 1.5 + (n / pets) * TAU;
           const px = p.x + Math.sin(a0) * 0.9, pz = p.z + Math.cos(a0) * 0.9;
           const a = Math.atan2(t.x - px, t.z - pz);
-          this.arrows.push({ x: px, z: pz, vx: Math.sin(a) * 12, vz: Math.cos(a) * 12, dmg: this.atk * 0.4, crit: false, focus: false,
+          this.arrows.push({ x: px, z: pz, vx: Math.sin(a) * 12, vz: Math.cos(a) * 12, dmg: this.atk * 0.4 * s.petMul, crit: false, focus: false,
             pierce: 0, bounce: 0, rico: 0, hit: new Set(), size: 0.8, life: 1.6, kind: 'pet' });
         }
       }
@@ -1123,9 +1393,40 @@ export class Game {
         }
       }
     }
+    // ultimate: arrow rain
+    if (p.ultKind === 'rain' && p.ultT > 0 && (this.rainT -= dt) <= 0) {
+      this.rainT = 0.08;
+      const live = this.enemies.filter((e) => !e.dead && e.spawnT <= 0 && !e.hidden);
+      const t = live.length ? live[Math.floor(this.rng() * live.length)] : null;
+      const x = t ? t.x + (this.rng() - 0.5) * 1.2 : p.x + (this.rng() - 0.5) * 6, z = t ? t.z + (this.rng() - 0.5) * 1.2 : p.z - 1 - this.rng() * 5;
+      this.meteors.push({ x: clamp(x, 0.4, W - 0.4), z: clamp(z, 0.4, H - 0.4), t: 0.28, total: 0.28, r: 0.95, dmg: this.atk * 1.15, rain: true });
+    }
+    // thunder strikes
+    if (s.thunder && !this.cleared && (this.thunderT -= dt) <= 0) {
+      this.thunderT = s.thunder >= 2 ? 2.6 : 3.6;
+      const live = this.enemies.filter((e) => !e.dead && e.spawnT <= 0 && !e.hidden);
+      let n = (s.thunder >= 2 ? 3 : 2) * (s.fx.thunderlord ? 2 : 1);
+      while (n-- > 0 && live.length) {
+        const e = live.splice(Math.floor(this.rng() * live.length), 1)[0];
+        this.emit('thunder', { x: e.x, z: e.z });
+        this.damage(e, this.mods(e, this.atk * 1.5), { color: '#ffe14a' });
+        if (s.fx.thunderlord && !e.dead) this.chain(e, this.atk);
+      }
+    }
+    // frost aura
+    if (s.frostAura) {
+      for (const e of this.enemies) {
+        if (e.dead || e.spawnT > 0 || dist(e, p) > s.frostAura + e.r) continue;
+        e.slowT = Math.max(e.slowT, 0.3);
+        if (s.fx.blizzard && !e.boss && e.freezeT <= 0) {
+          e.frost += 45 * dt;
+          if (e.frost >= 100) { e.frost = 0; e.freezeT = 1.2; this.emit('freeze', { e }); }
+        }
+      }
+    }
     for (const m of this.meteors) {
       m.t -= dt;
-      if (m.t <= 0) { m.dead = true; this.explode(m.x, m.z, 1.5, this.atk * 1.8, '#ffe9a0', 'meteor'); }
+      if (m.t <= 0) { m.dead = true; this.explode(m.x, m.z, m.r || 1.5, m.dmg || this.atk * 1.8, m.rain ? '#d8fff4' : '#ffe9a0', m.rain ? 'rain' : 'meteor'); }
     }
     this.meteors = this.meteors.filter((m) => !m.dead);
     for (const h of this.hazards) {
@@ -1156,7 +1457,7 @@ export class Game {
         if (q.kind === 'heart' && p.hp >= s.maxHp && !q.magnet) continue;
         q.dead = true;
         if (q.kind === 'xp') { this.addXp(q.value); this.emit('xp'); }
-        else if (q.kind === 'gold') { this.gold += q.value; this.emit('coin'); }
+        else if (q.kind === 'gold') { this.gold += q.value * s.goldMul; this.emit('coin'); }
         else if (q.kind === 'heart') {
           const amt = s.maxHp * 0.12;
           p.hp = Math.min(s.maxHp, p.hp + amt);

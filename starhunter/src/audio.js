@@ -96,6 +96,15 @@ export function sfx(name, arg = 0) {
     case 'victory': [72, 76, 79, 84, 79, 84, 88, 91].forEach((n, i) => tone(midi(n), t + i * 0.11, 0.7, { type: 'triangle', vol: 0.15 })); break;
     case 'click': tone(880, t, 0.05, { type: 'triangle', vol: 0.1 }); break;
     case 'charge': tone(midi(91), t, 0.08, { type: 'sine', vol: 0.06 }); break;
+    case 'ult': tone(midi(48), t, 0.9, { type: 'sawtooth', vol: 0.12, slide: 2 }); [72, 79, 84, 91, 96].forEach((n, i) => tone(midi(n), t + 0.1 + i * 0.05, 0.7, { type: 'triangle', vol: 0.13 })); noise(t, 0.7, { vol: 0.25, freq: 2500, sweep: 2.5 }); break;
+    case 'ready': tone(midi(84), t, 0.15, { type: 'triangle', vol: 0.1 }); tone(midi(91), t + 0.08, 0.3, { type: 'triangle', vol: 0.1 }); break;
+    case 'shieldhit': if (!gate(name, 0.06)) return; tone(midi(76), t, 0.08, { type: 'square', vol: 0.05 }); noise(t, 0.06, { vol: 0.1, freq: 3000, q: 3 }); break;
+    case 'evade': noise(t, 0.15, { vol: 0.12, freq: 4000, q: 1, sweep: 2 }); tone(midi(88), t, 0.15, { type: 'sine', vol: 0.06 }); break;
+    case 'puff': if (!gate(name, 0.15)) return; noise(t, 0.35, { vol: 0.12, freq: 600, type: 'lowpass', sweep: 0.6 }); break;
+    case 'snipe': noise(t, 0.12, { vol: 0.22, freq: 2400, q: 0.7, sweep: 0.3 }); tone(1400, t, 0.1, { type: 'sawtooth', vol: 0.05, slide: 0.3 }); break;
+    case 'ghost': tone(midi(70), t, 0.5, { type: 'sine', vol: 0.07, slide: 0.6 }); break;
+    case 'healpulse': [79, 84].forEach((n, i) => tone(midi(n), t + i * 0.06, 0.3, { type: 'sine', vol: 0.06 })); break;
+    case 'thunder': if (!gate(name, 0.08)) return; noise(t, 0.35, { vol: 0.3, freq: 2500, sweep: 0.2 }); tone(80, t, 0.3, { vol: 0.2, slide: 0.5 }); break;
   }
 }
 

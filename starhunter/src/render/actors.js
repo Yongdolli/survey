@@ -2,10 +2,15 @@
 import * as THREE from 'three';
 import { mats, character, characterNode, piece, modelSize } from './assets.js';
 import { DOT } from './fx.js';
+import { AFFIXES } from '../game/data.js';
+
+const AFFIX_COLORS = Object.fromEntries(Object.entries(AFFIXES).map(([k, v]) => [k, v.color]));
 
 const GRIP = {
   'weapon-bow': { pos: [0, -0.11, 0.04], rot: [0, 0, 0] },
   'weapon-shooter': { pos: [-0.01, -0.12, 0], rot: [0, 0, 0] },
+  'weapon-spear': { pos: [-0.02, -0.34, -0.02], rot: [0.28, 0, 0], scale: 1.15 },
+  'shield-round': { pos: [0.05, -0.06, 0.12], rot: [0, -Math.PI / 2, 0], scale: 1.25 },
 };
 
 export const glowMat = (color, intensity = 2.2) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: intensity, roughness: 0.4 });
@@ -24,13 +29,14 @@ function play(m, name, { once = false, fade = 0.12, speed = 1 } = {}) {
   m.current = name;
 }
 
-function hold(obj, weapon) {
-  const joint = characterNode(obj, 'arm-right');
+function hold(obj, weapon, side = 'right') {
+  const joint = characterNode(obj, 'arm-' + side);
   if (!joint || !weapon) return null;
   const w = piece(weapon, mats.chars);
   const g = GRIP[weapon];
   w.position.set(...g.pos);
   w.rotation.set(...g.rot);
+  w.scale.setScalar(g.scale || 1);
   joint.add(w);
   return w;
 }
@@ -192,6 +198,75 @@ function slimeModel(tint) {
   return { obj: g, body, star, mats: [mat] };
 }
 
+function shroomModel(tint) {
+  const g = new THREE.Group();
+  const stemMat = new THREE.MeshStandardMaterial({ color: '#efe6d8', roughness: 0.8 });
+  const capMat = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.5, emissive: tint, emissiveIntensity: 0.15 });
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.22, 0.42, 12), stemMat);
+  stem.position.y = 0.21; stem.castShadow = true;
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.42, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), capMat);
+  cap.scale.y = 0.75; cap.position.y = 0.38; cap.castShadow = true;
+  g.add(stem, cap);
+  const spot = new THREE.MeshStandardMaterial({ color: '#fff4c8', emissive: '#fff4c8', emissiveIntensity: 0.4 });
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2, d = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), spot);
+    d.position.set(Math.sin(a) * 0.27, 0.58, Math.cos(a) * 0.27); d.scale.y = 0.5; g.add(d);
+  }
+  const eyeM = new THREE.MeshStandardMaterial({ color: '#1b1b2a' });
+  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), eyeM); e.position.set(s * 0.08, 0.27, 0.19); g.add(e); }
+  return { obj: g, cap, mats: [capMat, stemMat] };
+}
+
+function spiderModel(tint) {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.55 });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 10), mat); body.position.set(0, 0.3, 0.08); body.castShadow = true;
+  const abd = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 10), mat); abd.position.set(0, 0.36, -0.26); abd.scale.set(1, 0.85, 1.15); abd.castShadow = true;
+  const mark = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), glowMat('#ff4f8b', 1.5)); mark.position.set(0, 0.6, -0.27); mark.scale.y = 0.4;
+  g.add(body, abd, mark);
+  for (const s of [-1, 1]) for (const k of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 4), glowMat('#ff3b5c', 3)); e.position.set(s * (k > 0 ? 0.06 : 0.11), 0.36 + (k > 0 ? 0.03 : 0), 0.25); g.add(e); }
+  const legs = [];
+  const legGeo = new THREE.CylinderGeometry(0.022, 0.016, 0.5, 5).translate(0, -0.25, 0);
+  for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
+    const pivot = new THREE.Group();
+    pivot.position.set(s * 0.14, 0.32, 0.12 - i * 0.1);
+    const leg = new THREE.Mesh(legGeo, mat);
+    leg.rotation.z = s * 2.2; leg.rotation.y = (i - 1.5) * 0.35 * s;
+    pivot.add(leg); g.add(pivot); legs.push({ pivot, s, i });
+  }
+  return { obj: g, legs, mats: [mat] };
+}
+
+function wispModel(tint) {
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.15, 2), glowMat('#ffc070', 1.6));
+  const shell = new THREE.Mesh(new THREE.IcosahedronGeometry(0.27, 1), new THREE.MeshStandardMaterial({ color: tint, emissive: tint, emissiveIntensity: 2, transparent: true, opacity: 0.55, roughness: 0.3 }));
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.55, 10).rotateX(-Math.PI / 2).translate(0, 0, -0.32), new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }));
+  g.add(core, shell, tail);
+  return { obj: g, shell, core, mats: [shell.material] };
+}
+
+function ghostModel(tint) {
+  const g = new THREE.Group();
+  const pts = [];
+  for (let i = 0; i <= 12; i++) { const t = i / 12; pts.push(new THREE.Vector2(Math.sin(t * Math.PI * 0.55) * 0.34 + (t > 0.85 ? (t - 0.85) * 0.6 : 0), 0.75 - t * 0.75)); }
+  const mat = new THREE.MeshStandardMaterial({ color: tint, emissive: tint, emissiveIntensity: 0.5, transparent: true, opacity: 0.8, roughness: 0.4, side: THREE.DoubleSide });
+  const geo = new THREE.LatheGeometry(pts, 20);
+  // wavy hem
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) if (pos.getY(i) < 0.05) { const a = Math.atan2(pos.getX(i), pos.getZ(i)); pos.setY(i, pos.getY(i) + Math.sin(a * 6) * 0.06); }
+  geo.computeVertexNormals();
+  const body = new THREE.Mesh(geo, mat);
+  g.add(body);
+  const eyeM = new THREE.MeshBasicMaterial({ color: '#1a2040', transparent: true });
+  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), eyeM); e.scale.set(1, 1.5, 0.6); e.position.set(s * 0.11, 0.5, 0.3); g.add(e); }
+  const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), eyeM); mouth.scale.set(1.2, 0.8, 0.5); mouth.position.set(0, 0.36, 0.32); g.add(mouth);
+  for (const s of [-1, 1]) { const arm = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), mat); arm.scale.set(0.7, 1.3, 0.7); arm.position.set(s * 0.36, 0.4, 0.05); arm.rotation.z = s * 0.6; g.add(arm); }
+  return { obj: g, mats: [mat], fadeMats: [mat, eyeM] };
+}
+
+const PROCS = { shroom: shroomModel, spider: spiderModel, wisp: wispModel, ghost: ghostModel };
+
 export class EnemyModel {
   constructor(e, scene) {
     this.e = e;
@@ -208,6 +283,10 @@ export class EnemyModel {
       const s = slimeModel(def.tint);
       this.proc = s; this.inner.add(s.obj); this.mats = s.mats;
       s.obj.scale.setScalar(e.r / 0.42);
+    } else if (PROCS[def.proc]) {
+      const s = PROCS[def.proc](def.tint);
+      this.proc = s; this.inner.add(s.obj); this.mats = s.mats;
+      s.obj.scale.setScalar(e.height / (def.height || 1));
     } else {
       const mat = mats.chars.clone();
       mat.color.set(def.tint || '#ffffff');
@@ -219,14 +298,16 @@ export class EnemyModel {
       play(this, 'idle');
       if (e.type === 'archer') hold(c.obj, 'weapon-bow');
       if (e.type === 'raider') hold(c.obj, 'weapon-shooter');
-      if (e.type === 'caster' || e.type === 'starknight') {
-        this.orb = new THREE.Mesh(new THREE.IcosahedronGeometry(e.boss ? 0.3 : 0.12, 1), glowMat(e.boss ? '#9f6bff' : '#c26bff', 3));
+      if (def.right) hold(c.obj, def.right);
+      if (def.left) hold(c.obj, def.left, 'left');
+      if (e.type === 'caster' || e.type === 'starknight' || e.type === 'healer') {
+        this.orb = new THREE.Mesh(new THREE.IcosahedronGeometry(e.boss ? 0.3 : 0.12, 1), glowMat(e.boss ? '#9f6bff' : e.type === 'healer' ? '#7fffb0' : '#c26bff', 3));
         this.inner.add(this.orb);
       }
     }
     for (const m of this.mats) { m.emissive = m.emissive || new THREE.Color(); this.baseEmissive = this.baseEmissive || []; this.baseEmissive.push(m.emissive.clone()); }
     if (e.elite || e.boss) {
-      const col = e.boss ? '#ff3b5c' : '#c86bff';
+      const col = e.boss ? '#ff3b5c' : AFFIX_COLORS[e.affix?.[0]] || '#c86bff';
       this.aura = new THREE.Mesh(new THREE.RingGeometry(e.r * 1.05, e.r * 1.3, 40).rotateX(-Math.PI / 2), addMat(col, 0.7));
       this.aura.position.y = 0.05;
       this.group.add(this.aura);
@@ -245,6 +326,12 @@ export class EnemyModel {
         this.crown = crown;
         this.group.add(crown);
       }
+    }
+    // bubble while an elite's barrier holds
+    if (e.barrierMax) {
+      this.bubble = new THREE.Mesh(new THREE.SphereGeometry(Math.max(e.r * 1.5, e.height * 0.62), 20, 14), new THREE.MeshBasicMaterial({ color: '#7fb8ff', transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false }));
+      this.bubble.position.y = e.height * 0.5;
+      this.group.add(this.bubble);
     }
     // ice block for frozen enemies
     this.ice = new THREE.Mesh(new THREE.BoxGeometry(e.r * 2.2, e.height * 0.9 + 0.2, e.r * 2.2), new THREE.MeshStandardMaterial({ color: '#bfefff', transparent: true, opacity: 0.55, roughness: 0.05, emissive: '#5ac8ff', emissiveIntensity: 0.4 }));
@@ -300,7 +387,36 @@ export class EnemyModel {
       if (e.boss && e.phase === 2) { m.emissive.r += 0.12; m.emissive.b += 0.3; }
     });
     let y = 0;
-    if (this.proc && e.def.proc === 'bat') {
+    const pk = e.def.proc;
+    if (this.proc && pk === 'shroom') {
+      const puff = e.castAnim > 0 ? Math.sin((1 - e.castAnim / 0.5) * Math.PI) : 0;
+      const k = e.height / e.def.height;
+      this.proc.obj.scale.set(k * (1 + puff * 0.25), k * (1 - puff * 0.2 + Math.sin(this.t * 5) * 0.03), k * (1 + puff * 0.25));
+      turn(this.inner, e.face, dt, 6);
+    } else if (this.proc && pk === 'spider') {
+      const run = e.moving && !frozen ? 1 : 0.15;
+      for (const L of this.proc.legs) L.pivot.rotation.x = Math.sin(this.t * 22 + L.i * 1.6 + (L.s > 0 ? 0 : Math.PI)) * 0.45 * run;
+      y = Math.abs(Math.sin(this.t * 22)) * 0.03 * run;
+      turn(this.inner, e.face, dt, 14);
+    } else if (this.proc && pk === 'wisp') {
+      const fuse = e.state === 'fuse';
+      y = 0.7 + Math.sin(this.t * 5) * 0.1;
+      const k = (e.height / e.def.height) * (fuse ? 1 + (1 - e.t / 0.8) * 0.6 : 1);
+      this.proc.obj.scale.setScalar(k * (1 + Math.sin(this.t * 30) * (fuse ? 0.12 : 0.04)));
+      this.proc.shell.material.emissiveIntensity = fuse && Math.sin(this.t * 40) > 0 ? 5 : 2;
+      this.proc.shell.rotation.y += dt * 4;
+      turn(this.inner, e.face, dt, 10);
+    } else if (this.proc && pk === 'ghost') {
+      let a = 0.8;
+      if (e.state === 'fade') a = 0.8 * Math.max(0, e.t / 0.45);
+      else if (e.state === 'hidden') a = 0;
+      else if (e.state === 'appear') a = 0.8 * (1 - Math.max(0, e.t / 0.45));
+      for (const m of this.proc.fadeMats) m.opacity = m === this.proc.fadeMats[0] ? a : Math.min(1, a * 1.25);
+      this.group.visible = a > 0.02;
+      y = 0.35 + Math.sin(this.t * 2.5) * 0.12;
+      this.inner.rotation.z = Math.sin(this.t * 2) * 0.08;
+      turn(this.inner, e.face, dt, 6);
+    } else if (this.proc && pk === 'bat') {
       y = 0.75 + Math.sin(this.t * 4) * 0.08;
       const flap = frozen ? 0 : Math.sin(this.t * (e.burst > 0 ? 34 : 20)) * 0.7;
       for (const { w, s } of this.proc.wings) w.rotation.z = s * flap;
@@ -346,13 +462,14 @@ export class EnemyModel {
       this.orb.scale.setScalar(1 + (e.castAnim || 0));
     }
     if (this.aura) { this.aura.rotation.y += dt * 1.5; this.aura.material.opacity = 0.5 + Math.sin(this.t * 4) * 0.2; }
+    if (this.bubble) { this.bubble.visible = e.barrier > 0; this.bubble.material.opacity = 0.12 + (e.barrier / e.barrierMax) * 0.18 + Math.sin(this.t * 4) * 0.03; }
     if (this.crown) { this.crown.position.y = e.height + 0.15 + y + Math.sin(this.t * 3) * 0.04; this.crown.rotation.y += dt; }
     // hp bar
     const hp = Math.max(0, e.hp / e.maxHp);
     if (!e.boss) {
       this.bar.visible = hp < 1 || e.elite;
       this.bar.quaternion.copy(camera.quaternion);
-      this.bar.position.y = e.height + (e.fly ? 0.95 : 0.35) + (e.elite ? 0.3 : 0) + (e.def.proc === 'slime' ? y : 0);
+      this.bar.position.y = e.height + (e.fly ? 0.95 : 0.35) + (e.elite ? 0.3 : 0) + (['slime', 'ghost'].includes(e.def.proc) ? y : 0);
       this.fill.scale.x = Math.max(0.001, hp);
       this.fill.position.x = -this.barW * (1 - hp) / 2;
       this.lagV += (hp - this.lagV) * Math.min(1, dt * (this.lagV > hp ? 3 : 20));
@@ -366,6 +483,7 @@ export class EnemyModel {
     this.bar.visible = false;
     this.ice.visible = false;
     if (this.aura) this.aura.visible = false;
+    if (this.bubble) this.bubble.visible = false;
     if (this.crown) this.crown.visible = false;
     for (const m of this.mats) m.emissive.setRGB(0, 0, 0);
     if (this.c) { this.current = null; play(this, 'die', { once: true, fade: 0.05, speed: 1.6 }); return this.e.boss ? 2.5 : 0.9; }

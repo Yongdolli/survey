@@ -8,7 +8,7 @@ import { Ambient } from './ambient.js';
 
 const TAU = Math.PI * 2;
 const addMat = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false });
-const DEATH = { sprout: '#8fd36a', bat: '#9a6bff', slime: '#53d6a6', slimelet: '#53d6a6', archer: '#ff9a5a', turret: '#c9d3e6', bomber: '#ffb35a', caster: '#c26bff', knight: '#e0e6ff' };
+const DEATH = { shroom: '#b06bff', spider: '#a07bd0', wisp: '#ff8a3d', lancer: '#ffc08a', guard: '#c9d3ff', healer: '#7fffb0', sniper: '#ff6b6b', ghost: '#bfe6ff', sprout: '#8fd36a', bat: '#9a6bff', slime: '#53d6a6', slimelet: '#53d6a6', archer: '#ff9a5a', turret: '#c9d3e6', bomber: '#ffb35a', caster: '#c26bff', knight: '#e0e6ff' };
 
 function sprite(color, size, opacity = 1) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: DOT, color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -67,6 +67,9 @@ export function createView(stage, numbers) {
     const top = Object.entries(el).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])[0];
     if (game.hero.id === 'nova') return top ? ELEM[top[0]] : '#b9a6ff';
     if (game.hero.id === 'rex') return top ? ELEM[top[0]] : '#ffe08a';
+    if (game.hero.id === 'kai') return top ? ELEM[top[0]] : '#9fd0ff';
+    if (game.hero.id === 'mira') return top ? ELEM[top[0]] : '#7fffd8';
+    if (game.hero.id === 'luna') return top ? ELEM[top[0]] : '#fff0a8';
     return top ? ELEM[top[0]] : '#d8fff4';
   }
 
@@ -81,6 +84,16 @@ export function createView(stage, numbers) {
     } else if (a.kind === 'orb') {
       const core = new THREE.Mesh(ballGeo, glowMat('#ffffff', 2)); core.scale.setScalar(0.1);
       g.add(core, sprite(col, 0.75, 0.95));
+    } else if (a.kind === 'spear') {
+      const m = glowMat(a.volt ? '#ffe14a' : col, a.volt ? 4 : 2);
+      const shaft = new THREE.Mesh(shaftGeo, m); shaft.scale.set(1.4, 1.4, 1.9);
+      const tip = new THREE.Mesh(tipGeo, m); tip.scale.set(1.8, 1.8, 1.8); tip.position.z = 0.25;
+      g.add(shaft, tip);
+      const s = sprite(a.volt ? '#ffe14a' : col, a.volt ? 1.4 : 0.6, 0.8); s.position.z = 0.45; g.add(s);
+    } else if (a.kind === 'moon') {
+      const m = new THREE.Mesh(moonGeo, glowMat(col, 2.6));
+      g.add(m, sprite(col, 0.7, 0.7));
+      g.userData.spin = m;
     } else if (a.kind === 'bullet') {
       const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.22, 3, 6).rotateX(Math.PI / 2), glowMat(col, 3));
       g.add(m, sprite(col, 0.35, 0.7));
@@ -90,10 +103,16 @@ export function createView(stage, numbers) {
     g.scale.setScalar(a.size);
     g.userData.col = col;
     return g;
-  }, (a, g) => {
+  }, (a, g, dt) => {
     g.position.set(a.x, 0.6, a.z);
     g.rotation.y = Math.atan2(a.vx, a.vz);
+    if (g.userData.spin) g.userData.spin.rotation.y += dt * 18;
   });
+  // crescent blade for Luna
+  const moonShape = new THREE.Shape();
+  moonShape.absarc(0, 0, 0.3, Math.PI * 0.1, Math.PI * 1.9, false);
+  moonShape.absarc(0.12, 0, 0.24, Math.PI * 1.85, Math.PI * 0.15, true);
+  const moonGeo = new THREE.ShapeGeometry(moonShape).rotateX(-Math.PI / 2);
 
   // ---------------------------------------------------------- enemy projectiles
   const bulletMat = glowMat('#ff4f7a', 2.4);
@@ -105,6 +124,9 @@ export function createView(stage, numbers) {
       const head = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.06, 0.22), axeMat);
       const head2 = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.75), axeMat);
       g.add(head, head2, sprite('#ff7a4a', 1.2, 0.5));
+    } else if (b.kind === 'snipe') {
+      const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.6, 3, 6).rotateX(Math.PI / 2), glowMat('#ff2a4a', 4));
+      g.add(m, sprite('#ff5a6a', 0.8, 0.9));
     } else if (b.kind === 'wave') {
       const arc = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.06, 6, 12, Math.PI).rotateX(-Math.PI / 2).rotateY(Math.PI / 2), glowMat('#b46bff', 3));
       g.add(arc, sprite('#b46bff', 0.9, 0.7));
@@ -127,7 +149,7 @@ export function createView(stage, numbers) {
     const fill = new THREE.Mesh(discGeo, addMat('#ff3b3b', 0.28)); fill.position.y = 0.04;
     g.add(edge, fill);
     g.userData.fill = fill; g.userData.edge = edge;
-    if (!m.boss) {
+    if (!m.boss && !m.self) {
       const bomb = new THREE.Mesh(ballGeo, new THREE.MeshStandardMaterial({ color: '#2a2630', roughness: 0.4, emissive: '#ff5a2a', emissiveIntensity: 0 }));
       bomb.scale.setScalar(0.18);
       bomb.castShadow = true;
@@ -174,11 +196,13 @@ export function createView(stage, numbers) {
   });
 
   // meteors from the skill: a target on the ground and a falling star
-  const meteors = new Sync(scene, () => {
+  const meteors = new Sync(scene, (m) => {
     const g = new THREE.Group();
-    const ring = new THREE.Mesh(ringGeo, addMat('#ffe9a0', 0.8)); ring.scale.setScalar(1.5); ring.position.y = 0.05;
+    const col = m.rain ? '#d8fff4' : '#ffe9a0';
+    const ring = new THREE.Mesh(ringGeo, addMat(col, 0.8)); ring.scale.setScalar(m.r || 1.5); ring.position.y = 0.05;
     const star = new THREE.Group();
-    star.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.3, 0), glowMat('#fff2b0', 4)), sprite('#ffd54a', 2, 0.9));
+    star.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.3, 0), glowMat(m.rain ? '#e8fffa' : '#fff2b0', 4)), sprite(m.rain ? '#7ff0d0' : '#ffd54a', 2, 0.9));
+    if (m.rain) star.scale.setScalar(0.45);
     g.add(ring, star);
     g.userData = { ring, star };
     return g;
@@ -188,7 +212,7 @@ export function createView(stage, numbers) {
     g.userData.star.position.set(k * 2.5, 0.4 + k * 9, k * -1.5);
     g.userData.star.rotation.y += 0.3;
     g.userData.ring.rotation.y = time * 2;
-    g.userData.ring.scale.setScalar(1.5 * (0.6 + 0.4 * (1 - k)));
+    g.userData.ring.scale.setScalar((m.r || 1.5) * (0.6 + 0.4 * (1 - k)));
     if (Math.random() < 0.6) fx.sprite('#ffd54a', m.x + k * 2.5, 0.4 + k * 9, m.z - k * 1.5, { size: 0.5, life: 0.3, grow: -0.8 });
   });
 
@@ -205,6 +229,42 @@ export function createView(stage, numbers) {
     if (Math.random() < 0.08) fx.sprite('#ff8a3d', h.x + (Math.random() - 0.5) * 0.6, 0.15, h.z + (Math.random() - 0.5) * 0.6, { vy: 1.6, size: 0.35, life: 0.5 });
   });
 
+  // enemy floor patches: poison clouds and sticky webs
+  const webTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const x = c.getContext('2d');
+    x.strokeStyle = 'rgba(255,255,255,0.85)'; x.lineWidth = 2;
+    for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; x.beginPath(); x.moveTo(64, 64); x.lineTo(64 + Math.cos(a) * 62, 64 + Math.sin(a) * 62); x.stroke(); }
+    for (let r = 12; r < 64; r += 11) { x.beginPath(); for (let i = 0; i <= 10; i++) { const a = (i / 10) * Math.PI * 2; const px = 64 + Math.cos(a) * r, py = 64 + Math.sin(a) * r; i ? x.lineTo(px, py) : x.moveTo(px, py); } x.stroke(); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+  const zoneGeo = new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2);
+  const zones = new Sync(scene, (z) => {
+    const g = new THREE.Group();
+    let m;
+    if (z.kind === 'web') m = new THREE.Mesh(zoneGeo, new THREE.MeshBasicMaterial({ map: webTex, transparent: true, opacity: 0.8, depthWrite: false }));
+    else {
+      m = new THREE.Mesh(zoneGeo, new THREE.MeshBasicMaterial({ color: '#9a4adf', transparent: true, opacity: 0.4, depthWrite: false }));
+      const edge = new THREE.Mesh(ringGeo, addMat('#c88aff', 0.6)); edge.position.y = 0.01; g.add(edge); g.userData.edge = edge;
+    }
+    m.position.y = 0.035;
+    g.add(m);
+    g.userData.m = m;
+    g.rotation.y = Math.random() * TAU;
+    return g;
+  }, (z, g, dt) => {
+    g.position.set(z.x, 0, z.z);
+    const grow = Math.min(1, (z.total - z.t) * 5), fade = Math.min(1, z.t * 1.5);
+    g.scale.setScalar(z.r * grow);
+    if (z.kind === 'web') g.userData.m.material.opacity = 0.75 * fade;
+    else {
+      g.userData.m.material.opacity = (0.32 + Math.sin(time * 3 + z.x) * 0.06) * fade;
+      g.userData.edge.material.opacity = 0.5 * fade;
+      g.rotation.y += dt * 0.3;
+      if (Math.random() < dt * 10) fx.sprite(Math.random() < 0.5 ? '#b06bff' : '#8de04a', z.x + (Math.random() - 0.5) * z.r * 1.5, 0.15, z.z + (Math.random() - 0.5) * z.r * 1.5, { vy: 0.7, size: 0.45, life: 1, add: false });
+    }
+  });
+
   // pickups
   const gemMat = glowMat('#5affc8', 1.6), goldMat = new THREE.MeshStandardMaterial({ color: '#ffcf3a', metalness: 0.7, roughness: 0.25, emissive: '#a06a00', emissiveIntensity: 0.6 });
   const heartMat = glowMat('#ff4f6b', 1.2);
@@ -219,6 +279,11 @@ export function createView(stage, numbers) {
     g.position.set(q.x, 0.22 + q.y + Math.sin(time * 4 + g.userData.ph) * 0.05, q.z);
     g.rotation.y = time * 3 + g.userData.ph;
   });
+
+  const auraRing = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 64).rotateX(-Math.PI / 2), addMat('#9fe4ff', 0.35));
+  auraRing.visible = false; scene.add(auraRing);
+  const ultGlow = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.75, 6).rotateX(-Math.PI / 2), addMat('#ffffff', 0.6));
+  ultGlow.visible = false; scene.add(ultGlow);
 
   // spinning blades around the hero
   const bladeMat = glowMat('#ffe9a0', 2.2);
@@ -292,6 +357,8 @@ export function createView(stage, numbers) {
     let len, w, ang, k;
     if (e.boss) { len = 12; w = e.r * 2; ang = e.aim; k = 1 - Math.max(0, e.t) / 0.65; }
     else if (e.def.ai === 'charger') { len = 7; w = e.r * 2; ang = e.aim; k = 1 - Math.max(0, e.t) / 0.75; }
+    else if (e.def.ai === 'lunge') { len = 3.9; w = e.r * 1.6; ang = e.aim; k = 1 - Math.max(0, e.t) / 0.5; }
+    else if (e.def.ai === 'sniper') { len = 16; w = e.t < 0.35 ? 0.1 : 0.05; ang = e.aim; k = 1 - Math.max(0, e.t) / 1.25; }
     else { len = 9; w = 0.12; ang = e.face; k = 1 - Math.max(0, e.t) / (e.def.ai === 'turret' ? 0.6 : 0.55); }
     g.rotation.y = ang;
     g.userData.lane.scale.set(w, 1, len);
@@ -309,7 +376,7 @@ export function createView(stage, numbers) {
     enemyModels.clear();
     for (const d of dying) d.m.dispose(scene);
     dying.length = 0;
-    arrows.clear(); bullets.clear(); bombs.clear(); lasers.clear(); meteors.clear(); hazards.clear(); pickups.clear(); tele.clear();
+    arrows.clear(); bullets.clear(); bombs.clear(); lasers.clear(); meteors.clear(); hazards.clear(); zones.clear(); pickups.clear(); tele.clear();
     fx.clear();
     buildProps();
   }
@@ -374,7 +441,7 @@ export function createView(stage, numbers) {
       case 'freeze': fx.burst('#bfefff', ev.e.x, 0.6, ev.e.z, 12, { speed: 3 }); break;
       case 'chain': fx.bolt(ev.pts); break;
       case 'explode': {
-        const big = ['meteor', 'steam', 'slam'].includes(ev.kind);
+        const big = ['meteor', 'steam', 'slam', 'nova'].includes(ev.kind);
         fx.flash(ev.color, ev.x, ev.z, ev.r, 0.25);
         fx.ring(ev.color, ev.x, ev.z, ev.r * 0.3, ev.r * 1.1, 0.35);
         fx.burst(ev.color, ev.x, 0.5, ev.z, big ? 24 : 12, { speed: ev.r * 4, size: big ? 0.45 : 0.3, up: 3 });
@@ -383,6 +450,29 @@ export function createView(stage, numbers) {
         break;
       }
       case 'dmg': num(ev); break;
+      case 'shieldblock': fx.burst('#9fc4ff', ev.x, 0.6, ev.z, 5, { speed: 2.5, size: 0.2, life: 0.25 }); break;
+      case 'evade': numbers.add('회피', ev.x, 1.5, ev.z, { color: '#bff8ff', size: 1.1, cls: 'label', life: 0.7 }); fx.ring('#bff8ff', ev.x, ev.z, 0.3, 1.2, 0.3); break;
+      case 'drain': numbers.add('-' + ev.amount, ev.x, 1.4, ev.z, { color: '#c88aff', size: 0.9, cls: 'hurt' }); break;
+      case 'leech': fx.burst('#d0306a', ev.x, 0.8, ev.z, 8, { speed: 1.5, up: 2, grav: 0 }); break;
+      case 'barrierbreak': fx.burst('#7fb8ff', ev.x, 0.8, ev.z, 18, { speed: 4 }); fx.ring('#7fb8ff', ev.x, ev.z, 0.3, 1.6, 0.3); break;
+      case 'healpulse': fx.ring('#7fffb0', ev.x, ev.z, 0.4, ev.r, 0.6); fx.pillar('#7fffb0', ev.x, ev.z, 0.5, 0.4); break;
+      case 'puff': fx.burst('#b06bff', ev.x, 0.4, ev.z, 10, { speed: 1.6, up: 1.5, grav: 0, add: false, size: 0.45 }); break;
+      case 'ghost': fx.burst('#bfe6ff', ev.x, 0.8, ev.z, 14, { speed: 2.5, grav: 0 }); break;
+      case 'snipe': fx.sprite('#ff5a6a', ev.x, 0.9, ev.z, { size: 1.2, life: 0.12 }); break;
+      case 'thunder':
+        fx.pillar('#ffe14a', ev.x, ev.z, 0.35, 0.3);
+        fx.flash('#ffe14a', ev.x, ev.z, 0.9, 0.18);
+        fx.burst('#fff4a0', ev.x, 0.4, ev.z, 10, { speed: 4, size: 0.25 });
+        stage.addShake(0.12);
+        break;
+      case 'ult': {
+        const col = game.hero.color;
+        fx.pillar(col, p.x, p.z, 0.7, 0.6);
+        fx.ring(col, p.x, p.z, 0.5, 6, 0.6, 0.06, 0.7);
+        fx.burst(col, p.x, 0.8, p.z, 26, { speed: 6, up: 3 });
+        stage.addShake(0.7);
+        break;
+      }
       case 'kill': {
         const e = ev.e;
         const m = enemyModels.get(e);
@@ -491,10 +581,16 @@ export function createView(stage, numbers) {
     lasers.run(game.lasers, dt);
     meteors.run(game.meteors, dt);
     hazards.run(game.hazards, dt);
+    zones.run(game.zones, dt);
     pickups.run(game.pickups, dt);
     tele.run(game.enemies.filter((e) => !e.dead && (
       (e.boss && e.state === 'pattern' && e.pattern === 'charge' && e.state2 === 'wind') ||
       (!e.boss && (e.state === 'wind' || e.state === 'aim')))), dt);
+    // frost aura ring and ultimate glow
+    auraRing.visible = !!s.frostAura;
+    if (s.frostAura) { auraRing.position.set(p.x, 0.05, p.z); auraRing.scale.setScalar(s.frostAura); auraRing.rotation.y += dt * 0.5; }
+    ultGlow.visible = p.ultT > 0;
+    if (ultGlow.visible) { ultGlow.position.set(p.x, 0.06, p.z); ultGlow.rotation.y += dt * 3; ultGlow.material.opacity = 0.5 + Math.sin(time * 10) * 0.2; }
 
     // blades
     while (blades.length < s.blades) {
@@ -510,7 +606,9 @@ export function createView(stage, numbers) {
       b.scale.setScalar(storm ? 1.5 : 1);
     });
     // pets
-    while (pets.length < s.pets) {
+    const petN = game.petCount;
+    while (pets.length > petN) scene.remove(pets.pop());
+    while (pets.length < petN) {
       const pg = new THREE.Group();
       const body = new THREE.Mesh(new THREE.IcosahedronGeometry(0.13, 1), glowMat('#9fe8ff', 2.5));
       pg.add(body, sprite('#9fe8ff', 0.8, 0.6));
@@ -518,7 +616,7 @@ export function createView(stage, numbers) {
       scene.add(pg); pets.push(pg);
     }
     pets.forEach((pg, n) => {
-      const a0 = game.time * 1.5 + (n / s.pets) * TAU;
+      const a0 = game.time * 1.5 + (n / petN) * TAU;
       pg.position.set(p.x + Math.sin(a0) * 0.9, 1.15 + Math.sin(time * 4 + n) * 0.1, p.z + Math.cos(a0) * 0.9);
       for (const c of pg.children) if (c.userData.sd) c.rotation.y = c.userData.sd * Math.sin(time * 25) * 0.8;
     });

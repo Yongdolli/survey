@@ -53,6 +53,26 @@ export const SKILLS = [
   { id: 'focus', name: '명경지수', rarity: 'epic', max: 1, kind: 'focus', desc: '집중 사격 피해가 2배가 되고 모든 적을 꿰뚫어요', apply: (s) => { s.focusMul *= 2; s.focusPierce = true; } },
   { id: 'nova', name: '반격의 별', rarity: 'epic', max: 1, kind: 'nova', desc: '완벽 회피에 성공하면 사방으로 화살 12발', apply: (s) => { s.nova = 1; } },
   { id: 'magnet', name: '별 자석', rarity: 'common', max: 2, kind: 'magnet', desc: '경험치 +15%, 줍는 거리 2배', apply: (s) => { s.xpMul *= 1.15; s.magnet *= 2; } },
+  // --- smarter shots
+  { id: 'homing', name: '유도 화살', rarity: 'rare', max: 1, kind: 'homing', desc: '화살이 가까운 적 쪽으로 휘어 날아가요', apply: (s) => { s.homing = 5; } },
+  { id: 'split', name: '분열 화살', rarity: 'epic', max: 1, kind: 'split', desc: '처음 맞힌 화살이 작은 화살 두 개로 갈라져요', apply: (s) => { s.split = 2; } },
+  { id: 'execute', name: '처형', rarity: 'rare', max: 1, kind: 'execute', desc: '체력이 25% 아래인 적에게 피해 2배', apply: (s) => { s.execute = 0.25; } },
+  { id: 'first', name: '선제 사격', rarity: 'common', max: 2, kind: 'first', desc: '체력이 가득한 적에게 피해 +50%', apply: (s) => { s.firstHit += 0.5; } },
+  { id: 'slayer', name: '거인 사냥꾼', rarity: 'rare', max: 2, kind: 'slayer', desc: '정예와 보스에게 피해 +30%', apply: (s) => { s.bigMul *= 1.3; } },
+  { id: 'berserk', name: '광전사', rarity: 'rare', max: 1, kind: 'berserk', desc: '공격력 +40%, 대신 받는 피해 +20%', apply: (s) => { s.atkMul *= 1.4; s.taken *= 1.2; } },
+  { id: 'combo', name: '연속 처치 달인', rarity: 'rare', max: 1, kind: 'combo', desc: '5 연속 처치마다 공격력 +4% (최대 +48%)', apply: (s) => { s.comboAtk = 0.04; } },
+  // --- area and automatic damage
+  { id: 'chainboom', name: '연쇄 폭발', rarity: 'rare', max: 2, kind: 'chainboom', desc: '쓰러진 적이 터지며 주변에 피해를 줘요', apply: (s) => { s.deathBoom++; } },
+  { id: 'thunder', name: '낙뢰', rarity: 'rare', max: 2, kind: 'thunder', desc: '몇 초마다 적 둘에게 벼락이 떨어져요. 두 번째는 셋에게', apply: (s) => { s.thunder++; } },
+  { id: 'frostaura', name: '서리 오라', rarity: 'rare', max: 1, kind: 'frostaura', desc: '가까이 온 적이 모두 느려져요', apply: (s) => { s.frostAura = 2.4; } },
+  { id: 'shock', name: '충격파 구르기', rarity: 'rare', max: 1, kind: 'shock', desc: '구르기가 끝날 때 주변 적을 밀치고 피해를 줘요', apply: (s) => { s.dashShock = 1; } },
+  // --- survival and economy
+  { id: 'armor', name: '단단한 갑옷', rarity: 'common', max: 3, kind: 'armor', desc: '받는 피해 -12%', apply: (s) => { s.taken *= 0.88; } },
+  { id: 'thorns', name: '가시 갑옷', rarity: 'rare', max: 1, kind: 'thorns', desc: '맞으면 주변 적에게 공격력 250% 반격', apply: (s) => { s.thorns = 2.5; } },
+  { id: 'evade', name: '잔상', rarity: 'common', max: 2, kind: 'evade', desc: '10% 확률로 공격을 완전히 피해요', apply: (s) => { s.evade += 0.1; } },
+  { id: 'regen', name: '재생', rarity: 'common', max: 2, kind: 'regen', desc: '방을 정리할 때마다 체력 8% 회복', apply: (s) => { s.regen += 0.08; } },
+  { id: 'ultcharge', name: '필살 충전', rarity: 'common', max: 2, kind: 'ultcharge', desc: '필살기가 30% 빨리 차요', apply: (s) => { s.ultRate *= 1.3; } },
+  { id: 'greed', name: '황금 손', rarity: 'common', max: 2, kind: 'greed', desc: '골드 +35%', apply: (s) => { s.goldMul *= 1.35; } },
 ];
 
 // Two skills together unlock a fusion. Fusions are always offered once ready.
@@ -64,6 +84,12 @@ export const FUSIONS = [
   { id: 'pinball', name: '핀볼', needs: ['bounce', 'ricochet'], kind: 'pinball', desc: '튕길 때마다 화살 피해 +30%, 튕김 +2', apply: (s) => { s.fx.pinball = true; s.wallBounce += 2; } },
   { id: 'storm', name: '칼날 폭풍', needs: ['blades', 'dash'], kind: 'storm', desc: '구르고 나면 2초 동안 칼날이 커지고 빨라져요', apply: (s) => { s.fx.storm = true; } },
   { id: 'starfall', name: '유성우', needs: ['meteor', 'multishot'], kind: 'starfall', desc: '별똥별이 한 번에 세 개씩 떨어져요', apply: (s) => { s.fx.starfall = true; } },
+  { id: 'blizzard', name: '눈보라', needs: ['frostaura', 'ice'], kind: 'blizzard', desc: '오라가 넓어지고, 안에 있는 적이 점점 얼어붙어요', apply: (s) => { s.fx.blizzard = true; s.frostAura = 3.2; } },
+  { id: 'reaper', name: '사신의 낫', needs: ['execute', 'head'], kind: 'reaper', desc: '처형 기준이 35%로, 처형할 때마다 체력 2% 회복', apply: (s) => { s.fx.reaper = true; s.execute = 0.35; } },
+  { id: 'thunderlord', name: '뇌신', needs: ['thunder', 'bolt'], kind: 'thunderlord', desc: '벼락이 두 배로 떨어지고, 맞은 적에서 번개가 튀어요', apply: (s) => { s.fx.thunderlord = true; } },
+  { id: 'chainfire', name: '연쇄 화염', needs: ['chainboom', 'fire'], kind: 'chainfire', desc: '폭발이 커지고 터진 자리에 불길이 남아요', apply: (s) => { s.fx.chainfire = true; } },
+  { id: 'fortress', name: '철벽', needs: ['thorns', 'armor'], kind: 'fortress', desc: '반격 피해 3배, 맞은 뒤 무적 시간이 길어져요', apply: (s) => { s.fx.fortress = true; s.thorns *= 3; } },
+  { id: 'seeker', name: '추적자', needs: ['homing', 'split'], kind: 'seeker', desc: '화살이 세 갈래로 갈라지고, 갈라진 화살도 적을 쫓아가요', apply: (s) => { s.fx.seeker = true; s.split = 3; } },
 ];
 
 export const ALL = Object.fromEntries([...SKILLS, ...FUSIONS.map((f) => ({ ...f, rarity: 'fusion', max: 1 }))].map((s) => [s.id, s]));

@@ -11,10 +11,12 @@ export function createHud() {
   const el = {
     hud: $('hud'), lv: $('lv'), hpFill: $('hpFill'), hpLag: $('hpLag'), hpText: $('hpText'), xpFill: $('xpFill'), gold: $('gold'),
     stageName: $('stageName'), rooms: $('rooms'), boss: $('boss'), bossName: $('bossName'), bossTitle: $('bossTitle'), bossFill: $('bossFill'), bossLag: $('bossLag'), bossPhase: $('bossPhase'),
-    combo: $('combo'), toast: $('toast'), dash: $('dashBtn'), dashRing: $('dashRing'), pips: $('pips'), hint: $('hint'), vignette: $('vignette'), labels: $('labels'), skillbar: $('skillbar'),
+    combo: $('combo'), toast: $('toast'), dash: $('dashBtn'), ult: $('ultBtn'), ultRing: $('ultRing'), dashRing: $('dashRing'), pips: $('pips'), hint: $('hint'), vignette: $('vignette'), labels: $('labels'), skillbar: $('skillbar'),
   };
   $('pauseBtn').innerHTML = GLYPH.pause;
   el.dash.querySelector('.dicon').innerHTML = GLYPH.dash;
+  el.ult.querySelector('.uicon').innerHTML = GLYPH.ult;
+  let ultReady = false;
   let hpLag = 1, bossLag = 1, lastRoomKey = '', lastPips = -1, lastCombo = 0, vignT = 0, lastSkills = '';
   const doorEls = new Map();
 
@@ -52,7 +54,12 @@ export function createHud() {
     el.hpText.textContent = `${Math.ceil(p.hp)}`;
     el.xpFill.style.transform = `scaleX(${Math.min(1, g.xp / g.xpNext)})`;
     el.lv.textContent = g.level;
-    el.gold.textContent = g.gold;
+    el.gold.textContent = Math.floor(g.gold);
+    // ultimate gauge
+    el.ult.style.setProperty('--uc', g.hero.color);
+    el.ultRing.style.strokeDashoffset = String(289 * (1 - p.ult));
+    const ready = p.ult >= 1;
+    if (ready !== ultReady) { ultReady = ready; el.ult.classList.toggle('ready', ready); if (ready) api.onUltReady?.(); }
     roomDots(g);
     skillbar(g);
     // boss bar
@@ -115,8 +122,10 @@ export function createHud() {
   }
 
   let toastTimer = 0;
-  function toast(text, sub = '', cls = '') {
+  function toast(text, sub = '', cls = '', color = '') {
     el.toast.className = 'toast';
+    el.toast.style.setProperty('--tc', color || '');
+    if (!color) el.toast.style.removeProperty('--tc');
     el.toast.innerHTML = text + (sub ? `<small>${sub}</small>` : '');
     void el.toast.offsetWidth;
     el.toast.className = 'toast show ' + cls;
@@ -131,14 +140,15 @@ export function createHud() {
   }
 
   function reset() {
-    hpLag = 1; bossLag = 1; lastRoomKey = ''; lastPips = -1; lastSkills = '';
+    hpLag = 1; bossLag = 1; lastRoomKey = ''; lastPips = -1; lastSkills = ''; ultReady = false; el.ult.classList.remove('ready');
     el.skillbar.innerHTML = '';
     for (const [, d] of doorEls) d.remove();
     doorEls.clear();
     el.combo.classList.remove('on');
   }
 
-  return { el, update, toast, flash, hint, reset, show(on) { el.hud.classList.toggle('hidden', !on); } };
+  const api = { el, update, toast, flash, hint, reset, show(on) { el.hud.classList.toggle('hidden', !on); } };
+  return api;
 }
 
 // ---------------------------------------------------------- card picking
@@ -173,7 +183,7 @@ export function hideCards() { $('cards').classList.add('hidden'); }
 export function showShop(g, onBuy, onClose) {
   const shop = g.props.find((q) => q.type === 'shop');
   const render = () => {
-    $('shopGold').textContent = g.gold;
+    $('shopGold').textContent = Math.floor(g.gold);
     $('shoprow').innerHTML = shop.stock.map((it, i) => {
       const sk = it.id === 'heal' ? { name: '회복 물약', desc: '체력을 40% 회복해요', kind: 'heal', rarity: 'common' } : ALL[it.id];
       const c = it.id === 'heal' ? '#4fe0a0' : rarColor(sk);
@@ -226,6 +236,7 @@ export function renderHeroes(meta, preview, onSelect) {
       <span>화력</span><i style="--v:${Math.min(100, (dps / 120) * 100)}%"></i><em>${Math.round(dps)}</em>
       <span>속도</span><i style="--v:${(h.base.speed / max.speed) * 100}%"></i><em>${h.base.speed.toFixed(1)}</em>
     </div>
+    <div class="ultline"><b><small>필살기</small>${h.ult.name}</b>${h.ult.desc}</div>
     ${owned ? '' : `<div class="buyrow">${GLYPH.lock}<span>${meta.coins < h.cost ? `코인이 ${h.cost - meta.coins}개 더 필요해요` : '아래 버튼으로 데려올 수 있어요'}</span></div>`}`;
   info.classList.remove('hero-info'); void info.offsetWidth; info.classList.add('hero-info');
   const start = $('startBtn');

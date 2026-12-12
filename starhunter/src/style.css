@@ -99,6 +99,22 @@ body[data-ch="2"] #grade { background: radial-gradient(120% 90% at 50% -10%, rgb
 .combo span { font-family: var(--num); font-size: 13px; font-weight: 700; letter-spacing: 0.18em; color: var(--accent); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
 .combo.bump b { animation: bump 0.22s ease-out; }
 
+/* hero ultimate button */
+.ult { pointer-events: auto; position: absolute; right: 116px; bottom: calc(var(--safe-b) + 30px); width: 66px; height: 66px; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  background: var(--dark); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); touch-action: none; transition: transform 0.1s; --uc: var(--accent); }
+.ult svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.ult .track { fill: none; stroke: rgba(255, 255, 255, 0.16); stroke-width: 6; }
+.ult .ring { fill: none; stroke: var(--uc); stroke-width: 6; stroke-dasharray: 289; transition: stroke-dashoffset 0.15s; }
+.ult .uicon { font-size: 28px; line-height: 0; opacity: 0.4; transition: opacity 0.2s; }
+.ult .key { position: absolute; top: -20px; font-size: 11px; font-weight: 800; opacity: 0.75; text-shadow: 0 1px 3px #000; }
+.ult.ready { background: color-mix(in srgb, var(--uc) 45%, rgba(10, 20, 32, 0.6)); box-shadow: 0 0 0 3px var(--uc), 0 0 24px var(--uc); animation: ultpulse 1s ease-in-out infinite; }
+.ult.ready .uicon { opacity: 1; }
+.ult.pressed { transform: scale(0.9); }
+body.touch .ult .key { display: none; }
+body:not(.touch) .ult { right: 100px; bottom: calc(var(--safe-b) + 24px); width: 58px; height: 58px; }
+body:not(.touch) .ult .uicon { font-size: 24px; }
+@keyframes ultpulse { 50% { box-shadow: 0 0 0 3px var(--uc), 0 0 36px var(--uc); } }
+
 /* banner toasts sweep across the screen */
 .toast { position: absolute; left: 0; right: 0; top: 30%; text-align: center; opacity: 0; pointer-events: none; padding: 14px 0 15px;
   background: linear-gradient(90deg, transparent, rgba(10, 20, 32, 0.68) 18%, rgba(10, 20, 32, 0.68) 82%, transparent); font-size: clamp(26px, 6vw, 40px); font-weight: 900; letter-spacing: 0.02em;
@@ -109,6 +125,8 @@ body[data-ch="2"] #grade { background: radial-gradient(120% 90% at 50% -10%, rgb
 .toast.show { animation: banner 2.3s cubic-bezier(.2, .8, .2, 1) forwards; }
 .toast.boss { --tc: var(--hp); background: linear-gradient(90deg, transparent, rgba(60, 8, 22, 0.74) 18%, rgba(60, 8, 22, 0.74) 82%, transparent); font-size: clamp(30px, 7vw, 48px); }
 .toast.shine { --tc: var(--gold); }
+.toast.ult { font-size: clamp(30px, 7vw, 50px); font-style: italic; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--tc) 40%, rgba(10, 20, 32, 0.8)) 18%, color-mix(in srgb, var(--tc) 40%, rgba(10, 20, 32, 0.8)) 82%, transparent); }
+.toast.ult.show { animation-duration: 1.5s; }
 
 .skillbar { position: absolute; left: 14px; bottom: calc(var(--safe-b) + 14px); display: flex; flex-wrap: wrap-reverse; gap: 5px; max-width: min(60vw, 420px); }
 .skillbar .sk { width: 34px; height: 34px; display: grid; place-items: center; position: relative; color: #fff; background: var(--dark); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border-bottom: 2px solid var(--c);
@@ -116,7 +134,7 @@ body[data-ch="2"] #grade { background: radial-gradient(120% 90% at 50% -10%, rgb
 .skillbar .sk svg { width: 20px; height: 20px; }
 .skillbar .sk b { position: absolute; right: 2px; bottom: 0; font-family: var(--num); font-size: 12px; font-weight: 700; text-shadow: 0 1px 2px #000; }
 .skillbar .sk.new { animation: rise 0.4s ease-out; }
-body.touch .skillbar { bottom: calc(var(--safe-b) + 14px); max-width: calc(100vw - 140px); }
+body.touch .skillbar { bottom: calc(var(--safe-b) + 14px); max-width: calc(100vw - 210px); }
 
 .dash { pointer-events: auto; position: absolute; right: 18px; bottom: calc(var(--safe-b) + 22px); width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center; color: #fff;
   background: var(--dark); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); transition: transform 0.1s; touch-action: none; }
@@ -190,11 +208,14 @@ body:not(.touch) .dash .pips { bottom: 10px; }
 .hero-info .st i { display: block; height: 6px; background: rgba(15, 29, 43, 0.1); transform: skewX(-20deg); overflow: hidden; }
 .hero-info .st i::after { content: ''; display: block; height: 100%; width: var(--v); background: var(--c); }
 .hero-info .st em { font-style: normal; font-family: var(--num); font-size: 14px; color: var(--ink); text-align: right; }
+.hero-info .ultline { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--ink2); line-height: 1.5; }
+.hero-info .ultline b { display: block; color: var(--ink); font-size: 14px; font-weight: 900; }
+.hero-info .ultline b small { font-size: 11px; font-weight: 800; color: #fff; background: var(--ink); padding: 1px 6px; margin-right: 6px; vertical-align: 1px; }
 .hero-info .buyrow { margin-top: 16px; display: flex; align-items: center; gap: 12px; font-size: 13px; font-weight: 700; color: var(--ink2); }
 
 .home-bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-.heroes { display: flex; gap: 8px; }
-.hero { pointer-events: auto; position: relative; width: 108px; height: 64px; text-align: left; padding: 10px 12px; color: var(--ink); background: var(--glass2); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+.heroes { display: grid; grid-template-columns: repeat(3, 108px); gap: 8px; }
+.hero { pointer-events: auto; position: relative; width: 108px; height: 58px; text-align: left; padding: 10px 12px; color: var(--ink); background: var(--glass2); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); transition: background 0.15s, transform 0.15s; border-bottom: 3px solid transparent; }
 .hero:hover { background: var(--glass); transform: translateY(-2px); }
 .hero.sel { background: #fff; border-bottom-color: var(--c); }
@@ -321,8 +342,9 @@ body.touch .card .key { display: none; }
   .brand p { font-size: 14px; }
   .hero-info { display: none; }
   .home-bottom { flex-direction: column; align-items: stretch; }
-  .heroes { justify-content: center; }
-  .hero { flex: 1; width: auto; max-width: 130px; }
+  .heroes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .hero { width: auto; height: 54px; padding: 8px 10px; }
+  .hero h3 { font-size: 15px; }
   .actions { justify-content: center; }
   .actions .btn.ghost { flex: 0 0 auto; }
   .btn.cta#startBtn { flex: 1; min-width: 0; max-width: 260px; }

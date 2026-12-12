@@ -4,7 +4,7 @@ import { createStage } from './render/stage.js';
 import { createView } from './render/view.js';
 import { Numbers } from './render/numbers.js';
 import { Game } from './game/sim.js';
-import { HEROES, TALENTS, CHAPTERS, ROOMS_PER_CHAPTER } from './game/data.js';
+import { HEROES, TALENTS, CHAPTERS, ROOMS_PER_CHAPTER, AFFIXES } from './game/data.js';
 import { ALL } from './game/skills.js';
 import { createHud, showCards, hideCards, showShop, hideShop, ownedHtml, statsHtml, renderHeroes, renderTalents } from './ui/hud.js';
 import { initAudio, sfx, setTrack, tickMusic, setVolumes } from './audio.js';
@@ -18,7 +18,7 @@ let stage, view, hud, numbers, game = null;
 let preview = 'ria';
 let mode = 'loading'; // home | play | cards | shop | pause | door | result
 const meta = load();
-let hitstop = 0, cardDelay = 0, endTimer = 0, dashQueued = false, tipsShown = {};
+let hitstop = 0, cardDelay = 0, endTimer = 0, dashQueued = false, ultQueued = false, tipsShown = {};
 let menuSpin = 0;
 
 // ---------------------------------------------------------- input
@@ -29,6 +29,7 @@ addEventListener('keydown', (e) => {
   initAudio();
   keys.add(e.code);
   if (['Space', 'ShiftLeft', 'ShiftRight'].includes(e.code)) { dashQueued = true; e.preventDefault(); }
+  if (['KeyQ', 'KeyE', 'KeyF'].includes(e.code)) ultQueued = true;
   if (e.code === 'Escape' || e.code === 'KeyP') {
     if (mode === 'play') openPause();
     else if (mode === 'pause') closePause();
@@ -81,7 +82,9 @@ addEventListener('pointerup', endStick);
 addEventListener('pointercancel', endStick);
 const dashBtn = $('dashBtn');
 dashBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); initAudio(); dashQueued = true; dashBtn.classList.add('pressed'); });
-addEventListener('pointerup', () => dashBtn.classList.remove('pressed'));
+const ultBtn = $('ultBtn');
+ultBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); initAudio(); ultQueued = true; ultBtn.classList.add('pressed'); });
+addEventListener('pointerup', () => { dashBtn.classList.remove('pressed'); ultBtn.classList.remove('pressed'); });
 addEventListener('contextmenu', (e) => e.preventDefault());
 
 function readInput() {
@@ -92,9 +95,9 @@ function readInput() {
   if (keys.has('KeyW') || keys.has('ArrowUp')) mz -= 1;
   if (keys.has('KeyS') || keys.has('ArrowDown')) mz += 1;
   if (stick.active) { mx += stick.x; mz += stick.y; }
-  const dash = dashQueued;
-  dashQueued = false;
-  return { mx, mz, dash };
+  const dash = dashQueued, ult = ultQueued;
+  dashQueued = false; ultQueued = false;
+  return { mx, mz, dash, ult };
 }
 
 // ---------------------------------------------------------- events -> sound, HUD
@@ -103,7 +106,17 @@ function pump(events) {
   for (const ev of events) {
     view.handle(ev);
     switch (ev.type) {
-      case 'shoot': sfx(ev.focus ? 'focus' : g.hero.id === 'nova' ? 'orb' : g.hero.id === 'rex' ? 'gun' : 'shoot'); break;
+      case 'shoot': sfx(ev.focus ? 'focus' : { nova: 'orb', mira: 'orb', rex: 'gun' }[g.hero.id] || 'shoot'); break;
+      case 'ult': sfx('ult'); hud.toast(g.hero.ult.name, g.hero.name, 'ult', g.hero.color); break;
+      case 'shieldblock': sfx('shieldhit'); tip('shield', '<b>방패병</b>은 앞에서 오는 화살을 막아요. 옆으로 돌거나 <b>집중 사격</b>으로 뚫어요', 4200); break;
+      case 'evade': sfx('evade'); break;
+      case 'puff': sfx('puff'); break;
+      case 'snipe': sfx('snipe'); break;
+      case 'ghost': sfx('ghost'); break;
+      case 'healpulse': sfx('healpulse'); break;
+      case 'thunder': sfx('thunder'); break;
+      case 'barrierbreak': sfx('block'); break;
+      case 'drain': hud.flash('hit', 0.08); break;
       case 'hitstop': hitstop = Math.max(hitstop, ev.t); break;
       case 'dmg': if (!ev.small) sfx(ev.crit || ev.focus ? 'crit' : 'hit'); break;
       case 'kill': sfx('kill', Math.min(12, g.combo)); break;
@@ -159,7 +172,11 @@ function onRoom() {
   document.body.dataset.ch = g.chapter;
   setTrack(g.kind === 'boss' ? 'boss' : rest ? 'calm' : ['forest', 'canyon', 'frost'][g.chapter]);
   if (g.room === 0 && g.chapter > 0) hud.toast(CHAPTERS[g.chapter].name, `${g.chapter + 1}장`);
-  else if (g.kind === 'elite') hud.toast('정예 출현!', '이기면 희귀 스킬 하나 더', '');
+  else if (g.kind === 'elite') {
+    const el = g.enemies.find((e) => e.elite) || g.pending.find((e) => e.elite);
+    const names = el?.affix?.map((k) => AFFIXES[k].name).join(' · ');
+    hud.toast('정예 출현!', names ? `${names} — 이기면 희귀 스킬 하나 더` : '이기면 희귀 스킬 하나 더', '');
+  }
   else if (g.kind === 'treasure') hud.toast('보물 방', '상자를 열어 봐요', 'shine');
   else if (g.kind === 'shop') hud.toast('상점', '상인에게 다가가요');
   else if (g.kind === 'spring') hud.toast('샘', '샘물에 들어가면 회복');
@@ -400,7 +417,7 @@ function frame(now) {
   } else if (mode === 'result') {
     viewDt = dt * 0.5;
   }
-  if (mode !== 'home') { const zt = g.kind === 'boss' ? 1.12 : 1; stage.zoom += (zt - stage.zoom) * Math.min(1, realDt * 2.5); stage.menuK += (0 - stage.menuK) * Math.min(1, realDt * 2.5); }
+  if (mode !== 'home') { const zt = window.__sh.zoom ?? (g.kind === 'boss' ? 1.12 : 1); stage.zoom += (zt - stage.zoom) * Math.min(1, realDt * 2.5); stage.menuK += (0 - stage.menuK) * Math.min(1, realDt * 2.5); }
   if (!meta.settings.shake) stage.shake = 0;
   view.update(viewDt, realDt);
   stage.render();
@@ -413,6 +430,7 @@ function frame(now) {
   numbers = new Numbers($('nums'), stage);
   view = createView(stage, numbers);
   hud = createHud();
+  hud.onUltReady = () => { if (mode === 'play') { sfx('ready'); tip('ult', touch ? '<b>필살기 준비!</b> 오른쪽 아래 빛나는 별 버튼을 눌러요' : '<b>필살기 준비!</b> Q 키를 눌러 써요', 4000); } };
   applySettings();
   goHome();
   $('loading').style.opacity = '0';

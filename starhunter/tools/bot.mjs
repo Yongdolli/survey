@@ -91,6 +91,7 @@ for (let r = 0; r < runs; r++) {
     const shop = g.props.find((q) => q.type === 'shop');
     if (shop && !shop.done) { shop.done = true; shop.stock.forEach((_, i) => g.buy(i)); }
     const inp = think(g, rng);
+    if (g.p.ult >= 1 && g.enemies.length >= 3) inp.ult = true;
     g.update(dt, inp);
     t += dt;
   }
