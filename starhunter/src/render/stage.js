@@ -45,7 +45,8 @@ export function createStage(canvas) {
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
 
-  let quality = localStorage.getItem('sh-quality') || (mobile ? 'mid' : 'high');
+  let quality = 'high';
+  try { quality = localStorage.getItem('sh-quality') || (mobile ? 'mid' : 'high'); } catch { quality = mobile ? 'mid' : 'high'; }
   function applyQuality() {
     const pr = quality === 'low' ? 1 : Math.min(devicePixelRatio, quality === 'mid' ? 1.5 : 2);
     renderer.setPixelRatio(pr);
@@ -59,7 +60,7 @@ export function createStage(canvas) {
     scene, camera, renderer, mobile, sun, glow,
     shake: 0, focusX: W / 2, focusZ: H - 3, zoom: 1, menuK: 0, kick: new THREE.Vector3(),
     get quality() { return quality; },
-    setQuality(q) { quality = q; localStorage.setItem('sh-quality', q); applyQuality(); },
+    setQuality(q) { quality = q; try { localStorage.setItem('sh-quality', q); } catch { /* storage blocked */ } applyQuality(); },
     addShake(k) { api.shake = Math.min(1.2, api.shake + k); },
     setChapter(C) {
       const g = skyCanvas.getContext('2d');
