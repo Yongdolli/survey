@@ -3,6 +3,14 @@
 이 폴더에 그림을 넣고 다시 빌드하면 대사창, 보스·필살기 컷인, 영웅 선택 화면의 초상화가
 3D 스냅샷 대신 그 그림으로 바뀐다. 그림이 없는 캐릭터는 지금처럼 3D 모습이 나온다.
 
+## ComfyUI로 한 번에 뽑기
+
+ComfyUI를 켠 상태에서 [`tools/comfy_art.py`](../../../tools/comfy_art.py)를 실행하면 아래 이름대로 저장된다.
+
+    python -m pip install "rembg[cpu]" pillow
+    python tools/comfy_art.py --only ria     # 화풍 확인
+    python tools/comfy_art.py                # 전체
+
 ## 파일 이름
 
 - `ria.png` — 기본 표정
@@ -20,30 +28,4 @@
 
 ## 프롬프트
 
-공통 앞부분:
-
-    masterpiece, best quality, anime game character portrait, upper body, three-quarter view,
-    clean cel shading, sharp lineart, vivid colors, simple white background
-
-공통 제외어:
-
-    lowres, bad anatomy, extra fingers, text, watermark, signature, complex background
-
-| 파일 | 덧붙일 내용 |
-|---|---|
-| ria | 1girl, wind archer, mint green hair, high ponytail, amber eyes, cropped white hooded jacket with mint trim, navy top, cheerful smile |
-| nova | 1girl, star mage, long lavender hair, violet eyes, large dark purple witch hat with gold star, dark purple dress and cape, pink ribbon |
-| kai | 1boy, storm spearman, spiky blue hair, blue eyes, white silver armor, red scarf, dark navy coat, serious |
-| rex | 1boy, gunslinger, swept silver hair, tan skin, amber eyes, goggles on head, dark red coat, orange scarf, fang grin |
-| mira | 1girl, spirit summoner, pink twin buns with twintails, pink eyes, white and teal dress, flower hair ornament, cat smile |
-| luna | 1girl, moon hunter, long pale silver hair, hime cut, golden eyes, silver cat ears, dark navy dress and cape with gold trim, calm |
-| byeol | no humans, cute yellow star mascot with big blue eyes and blush, glowing |
-| golem | no humans, giant moss covered stone golem, horns, glowing yellow eyes and core |
-| raider | 1boy, bandit king, wild orange hair, gold crown, fur collar, red cape, twin axes, fanged grin |
-| starknight | dark knight, closed helmet with horns, glowing pink eyes, deep purple armor, great sword |
-| queen | 1girl, crystal queen, long pale lilac hair, purple eyes, crystal crown, purple gown, crystal wings, cold smile |
-| titan | no humans, colossal lava golem, orange horns, molten cracks, glowing core |
-| sovereign | 1boy, star emperor, very long white gold hair, golden eyes, gold armor, halo, golden light wings, arrogant |
-
-표정은 `angry expression, shouting` 또는 `happy, closed eyes smile`을 덧붙이고
-시드는 기본 그림과 같게 둔다.
+캐릭터별 프롬프트와 표정은 `tools/comfy_art.py` 위쪽에 있다. 바꾸고 싶으면 거기를 고친다.
