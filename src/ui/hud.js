@@ -270,7 +270,7 @@ export function createHud(thumbs, handlers) {
       shownDraft = d;
       if (d) {
         $('draftTitle').textContent = d.wave < 0 ? '출발 준비' : `라운드 ${d.wave + 1} 돌파!`;
-        $('draftSub').innerHTML = d.wave < 0 ? '첫 보상을 하나 고르세요' : `${lastBonus} · 보상을 하나 고르세요`;
+        $('draftSub').innerHTML = d.wave < 0 ? '첫 보상을 하나 고르세요' : `${lastBonus ? `${lastBonus} · ` : ''}보상을 하나 고르세요`;
         $('draftOpts').innerHTML = d.options.map(optionHtml).join('');
         $('draftReroll').innerHTML = `<span class="ic">${ICONS.rotate}</span>다시 뽑기 ${game.rerolls}`;
         $('draftReroll').disabled = game.rerolls <= 0;
