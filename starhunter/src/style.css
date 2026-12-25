@@ -508,3 +508,70 @@ body.touch .card .key { display: none; }
   .gdetail { min-height: 0; }
   .gear-head h2 { font-size: 24px; }
 }
+
+/* ---------- story: dialogue, boss cut-in, ultimate cut-in */
+#talk { position: fixed; inset: 0; z-index: 30; background: linear-gradient(180deg, transparent 45%, rgba(8, 14, 30, 0.6)); cursor: pointer; animation: fadein 0.25s; }
+#talkFace, #cutFace, #ultFace { object-fit: contain; }
+#talkFace { position: absolute; bottom: calc(132px + env(safe-area-inset-bottom)); left: max(2vw, calc(50vw - 430px)); width: min(44vh, 380px); height: min(44vh, 380px); pointer-events: none; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.35)); }
+#talk.right #talkFace { left: auto; right: max(2vw, calc(50vw - 430px)); transform: scaleX(-1); }
+#talkFace.pop { animation: facein 0.28s ease-out; }
+#talk.right #talkFace.pop { animation: facein2 0.28s ease-out; }
+@keyframes facein { from { opacity: 0; transform: translateX(-30px); } }
+@keyframes facein2 { from { opacity: 0; transform: translateX(30px) scaleX(-1); } to { transform: scaleX(-1); } }
+.talkbox { position: absolute; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(820px, calc(100vw - 20px)); min-height: 124px; padding: 26px 26px 22px; background: rgba(255, 255, 255, 0.95); color: var(--ink);
+  clip-path: polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px); border-bottom: 5px solid var(--c); }
+.talkbox b { position: absolute; left: 0; top: 0; padding: 3px 26px 4px 22px; background: var(--c); color: #fff; font-size: 14px; font-weight: 900; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.4); clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 100%, 0 100%); }
+#talk.right .talkbox b { left: auto; right: 0; padding: 3px 22px 4px 26px; clip-path: polygon(0 0, 100% 0, 100% 100%, 12px 100%); }
+.talkbox p { margin: 10px 0 0; font-size: 18px; font-weight: 800; line-height: 1.55; word-break: keep-all; }
+.talkbox small { position: absolute; right: 24px; bottom: 7px; font-size: 11px; font-weight: 700; color: var(--ink2); opacity: 0.7; }
+body:has(#talk:not(.hidden)) .hint, body:has(#cutin:not(.hidden)) .hint { opacity: 0; }
+#talkSkip { position: absolute; right: 14px; top: calc(72px + env(safe-area-inset-top)); border: 0; padding: 9px 16px; font: 800 13px/1 inherit; font-family: inherit; color: #fff; background: rgba(10, 20, 36, 0.66); cursor: pointer; clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
+
+.speed { position: absolute; inset: -20%; background: repeating-conic-gradient(from 0deg, rgba(255, 255, 255, 0.55) 0deg 0.6deg, transparent 0.6deg 5deg); -webkit-mask: radial-gradient(circle, transparent 28%, #000 68%); mask: radial-gradient(circle, transparent 28%, #000 68%); animation: spinfast 0.5s steps(5) infinite; }
+@keyframes spinfast { to { transform: rotate(10deg); } }
+
+#cutin { position: fixed; inset: 0; z-index: 29; overflow: hidden; background: rgba(20, 4, 18, 0.55); cursor: pointer; animation: fadein 0.15s; }
+#cutin .band { position: absolute; left: -10vw; right: -10vw; top: 50%; height: min(46vh, 330px); margin-top: max(-23vh, -165px); transform: skewY(-6deg); display: flex; align-items: center; justify-content: center; gap: 24px;
+  background: linear-gradient(90deg, #170a22, var(--c) 50%, #170a22); border-top: 6px solid #fff; border-bottom: 6px solid #fff; animation: bandin 0.3s cubic-bezier(0.2, 1.4, 0.4, 1); }
+@keyframes bandin { from { transform: skewY(-6deg) scaleY(0); } }
+#cutFace { height: 135%; transform: skewY(6deg); animation: slidein 0.45s ease-out; filter: drop-shadow(8px 8px 0 rgba(0, 0, 0, 0.35)); }
+.cutx { transform: skewY(6deg); color: #fff; text-shadow: 0 4px 0 rgba(0, 0, 0, 0.35); animation: slidein2 0.45s ease-out; }
+.cutx em { display: block; font-family: var(--num); font-style: italic; font-size: 30px; letter-spacing: 0.3em; color: #ffe27a; }
+.cutx b { display: block; font-size: clamp(32px, 6vw, 64px); font-weight: 900; line-height: 1.1; white-space: nowrap; }
+.cutx small { display: block; font-size: 16px; font-weight: 800; margin-top: 6px; }
+@keyframes slidein { from { transform: translateX(-60vw) skewY(6deg); } }
+@keyframes slidein2 { from { transform: translateX(60vw) skewY(6deg); } }
+
+#ultcut { position: fixed; inset: 0; z-index: 12; pointer-events: none; overflow: hidden; animation: ultfade 1.05s forwards; }
+#ultcut .speed { opacity: 0.5; }
+#ultcut .uband { position: absolute; left: -6vw; right: -6vw; top: 17%; height: min(19vh, 140px); transform: skewY(-5deg); display: flex; align-items: center; justify-content: center; gap: 20px;
+  background: linear-gradient(90deg, transparent, var(--c) 22%, var(--c) 78%, transparent); animation: bandin2 0.22s ease-out; }
+@keyframes bandin2 { from { transform: skewY(-5deg) scaleY(0); } }
+#ultFace { height: 165%; transform: skewY(5deg); animation: ultface 0.35s ease-out; filter: drop-shadow(6px 6px 0 rgba(0, 0, 0, 0.3)); }
+@keyframes ultface { from { transform: translateX(-50vw) skewY(5deg); } }
+#ultcut .uband div { transform: skewY(5deg); color: #fff; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.45); }
+#ultcut small { display: block; font-size: 13px; font-weight: 900; letter-spacing: 0.3em; }
+#ultcut b { font-size: clamp(30px, 5.5vw, 56px); font-weight: 900; font-style: italic; }
+@keyframes ultfade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+#talk.hidden, #cutin.hidden, #ultcut.hidden { display: none; }
+
+/* hero picker portraits */
+.heroes { grid-template-columns: repeat(3, 138px); }
+.hero { height: 66px; overflow: hidden; }
+.hero img { position: absolute; right: -13px; top: -2px; width: 82px; height: 82px; pointer-events: none; }
+.hero h3, .hero .role { position: relative; z-index: 1; text-shadow: 0 0 6px #fff, 0 0 6px #fff; }
+.hero.locked img { filter: brightness(0.15) opacity(0.45); }
+.hero .lock { right: auto; left: 62px; top: 9px; }
+
+@media (max-width: 720px) {
+  .heroes { grid-template-columns: repeat(3, 1fr); }
+  .hero { height: 60px; }
+  .hero img { width: 70px; height: 70px; right: -18px; }
+  .hero .lock { left: auto; right: 8px; }
+  #talkFace { width: 62vw; height: 62vw; left: 0; bottom: calc(160px + env(safe-area-inset-bottom)); }
+  #talk.right #talkFace { left: auto; right: 0; }
+  .talkbox { min-height: 150px; padding: 26px 18px 24px; }
+  .talkbox p { font-size: 16px; }
+  #cutin .band { flex-direction: column; gap: 0; height: 52vh; margin-top: -26vh; text-align: center; }
+  #cutFace { height: 66%; }
+}

@@ -1,11 +1,35 @@
 // The room: floor tiles, the forest around it, rocks, water, pots and the three gates in the top wall.
 import * as THREE from 'three';
 import { mats, geometry, modelBox, modelSize } from './assets.js';
-import { toon, outlineMat, hull } from './toon.js';
+import { toon, outlineMat, hull, shape } from './toon.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ARENA_W as W, ARENA_H as H, ROOM_TYPES } from '../game/data.js';
 import { FLOOR, ROCK, WATER, POT, mulberry } from '../game/rooms.js';
 
 const GATES = [2.5, 5.5, 8.5];
+
+// little painted details scattered on each land's floor (flowers, pebbles, sparkles ...)
+const DECO = [
+  { kind: ['tuft', 'flower'], colors: { tuft: ['#8fe07a', '#63c46a'], flower: ['#fff6e0', '#ffe066', '#ff9ec4'] } },
+  { kind: ['tuft', 'pebble'], colors: { tuft: ['#e0a04a', '#c47a38'], pebble: ['#d9a878', '#a87456', '#f0caa0'] } },
+  { kind: ['spark', 'pebble'], colors: { spark: ['#ffffff', '#bfefff'], pebble: ['#dff4ff', '#b8d8f0'] } },
+  { kind: ['spark', 'shard'], colors: { spark: ['#f0d8ff', '#c8a0ff'], shard: ['#c98aff', '#8ff0ff'] } },
+  { kind: ['pebble', 'ember'], colors: { pebble: ['#3a2a30', '#54383a'], ember: ['#ff8a2a', '#ffc04a'] } },
+  { kind: ['flower', 'spark'], colors: { flower: ['#ffe27a', '#ffffff', '#b8c8ff'], spark: ['#fff6c0', '#c0d8ff'] } },
+];
+function decoGeometry(kind) {
+  if (kind === 'tuft') {
+    return mergeGeometries([-1, 0, 1].map((k) => new THREE.ConeGeometry(0.035, 0.2 - Math.abs(k) * 0.05, 4).translate(k * 0.06, 0.08, 0).rotateZ(-k * 0.25)));
+  }
+  if (kind === 'flower') {
+    const petals = [0, 1, 2, 3, 4].map((i) => new THREE.CircleGeometry(0.052, 8).translate(0, 0.06, 0).rotateZ((i / 5) * Math.PI * 2));
+    return mergeGeometries(petals).rotateX(-Math.PI / 2).translate(0, 0.03, 0);
+  }
+  if (kind === 'spark') return shape([[0, 0.12], [0.022, 0.022], [0.12, 0], [0.022, -0.022], [0, -0.12], [-0.022, -0.022], [-0.12, 0], [-0.022, 0.022]]).rotateX(-Math.PI / 2).translate(0, 0.03, 0);
+  if (kind === 'shard') return new THREE.OctahedronGeometry(0.06, 0).scale(0.7, 2, 0.7).translate(0, 0.07, 0);
+  if (kind === 'ember') return new THREE.OctahedronGeometry(0.035, 0).translate(0, 0.02, 0);
+  return new THREE.DodecahedronGeometry(0.07, 0).scale(1, 0.55, 1).translate(0, 0.02, 0);
+}
 const RING = 5;
 
 function hash(i, j) { let h = (i * 374761393 + j * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
@@ -60,7 +84,7 @@ export class Arena {
   }
 
   instanced(name, material, list, { receive = true, cast = false } = {}) {
-    if (!list.length) return;
+    if (!list.length) return null;
     const geo = geometry(name);
     const m = new THREE.InstancedMesh(geo, material, list.length);
     const mx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
@@ -71,10 +95,36 @@ export class Arena {
     });
     m.receiveShadow = receive; m.castShadow = cast;
     this.group.add(m);
-    if (cast) { // ink outline round trees and rocks, sharing the same placements
-      const o = new THREE.InstancedMesh(hull(geo), outlineMat(0.022, '#2a2440'), list.length);
-      o.instanceMatrix = m.instanceMatrix;
-      this.group.add(o);
+    return m;
+  }
+
+  decorate(grid, C, rng) {
+    const set = DECO[C.amb] || DECO[0];
+    this.decoGeo ||= {};
+    this.decoMat ||= toon({ color: '#ffffff', side: THREE.DoubleSide }, { rim: false });
+    this.glowDecoMat ||= new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide, toneMapped: false });
+    const mx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
+    for (const kind of set.kind) {
+      const n = kind === 'spark' || kind === 'ember' ? 34 : 46;
+      const geo = (this.decoGeo[kind] ||= decoGeometry(kind));
+      const m = new THREE.InstancedMesh(geo, kind === 'spark' || kind === 'ember' || kind === 'shard' ? this.glowDecoMat : this.decoMat, n);
+      let count = 0;
+      for (let k = 0; k < n * 3 && count < n; k++) {
+        // clumps: pick a spot, scatter around it; some spill past the arena edge
+        const x = rng() * (W + 4) - 2, z = rng() * (H + 2) - 1;
+        const i = Math.floor(x), j = Math.floor(z);
+        if (i >= 0 && j >= 0 && i < W && j < H && grid[j * W + i] !== FLOOR) continue;
+        const s = 0.7 + rng() * 0.7;
+        q.setFromEuler(e.set(0, rng() * 6.3, 0));
+        mx.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(s, s, s));
+        m.setMatrixAt(count, mx);
+        const list = set.colors[kind];
+        m.setColorAt(count, col.set(list[Math.floor(rng() * list.length)]));
+        count++;
+      }
+      m.count = count;
+      m.receiveShadow = kind !== 'spark' && kind !== 'ember';
+      this.group.add(m);
     }
   }
 
@@ -105,8 +155,15 @@ export class Arena {
     for (const t of alt) t.y = tileTop(C.tileAlt);
     for (const t of ring) t.y = tileTop(C.tile) - 0.02;
     const fmat = mats[C.floorMat] || mat;
-    this.instanced(C.tile, fmat, floor);
-    this.instanced(C.tileAlt, fmat, alt);
+    // one tile, with a soft painted patchwork of light and shade
+    const tiles = [...floor, ...alt.map((t) => ({ ...t, y: tileTop(C.tile) }))];
+    const floorMesh = this.instanced(C.tile, fmat, tiles);
+    const tint = new THREE.Color();
+    tiles.forEach((t, i) => {
+      const n = hash(Math.floor(t.x / 2.2) + seed % 31, Math.floor(t.z / 2.2)), k = 0.93 + n * 0.09 + ((Math.floor(t.x) + Math.floor(t.z)) % 2) * 0.025;
+      floorMesh.setColorAt(i, tint.setScalar(k));
+    });
+    this.decorate(grid, C, rng);
     // the ring outside is a little darker so the arena reads as the play space
     const ringMat = fmat.clone(); ringMat.color = new THREE.Color(0.78, 0.78, 0.82);
     this.instanced(C.tile, ringMat, ring);

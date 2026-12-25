@@ -258,6 +258,14 @@ function buildTorso(u, o) {
     u.add(gem(0.032), o.gem || '#7ff0ff', { p: [0, 0.14, 0.104], s: [1, 1.3, 0.5] });
     for (const s of [-1, 1]) u.add(soft(0.075, 14, 10), o.armor, { p: [s * 0.135, 0.19, 0], s: [1.15, 0.8, 1] });
   }
+  if (o.quiver) {
+    u.add(cyl(0.048, 0.04, 0.24, 12), o.quiver, { p: [-0.03, 0.12, -0.125], r: [0, 0, 0.5] });
+    u.add(torus(0.048, 0.01), '#ffd25a', { p: [-0.085, 0.222, -0.125], r: [PI / 2, 0.5, 0] });
+    for (const [dx, dz] of [[-0.03, 0], [0, 0.022], [0.022, -0.012]]) {
+      u.add(cyl(0.005, 0.005, 0.11, 5), '#8a5a36', { p: [-0.105 + dx, 0.265, -0.125 + dz], r: [0, 0, 0.5] });
+      u.add(cone(0.026, 0.07, 4), o.trim, { p: [-0.132 + dx, 0.315, -0.125 + dz], r: [0, 0, 0.5 + PI] });
+    }
+  }
   if (o.scarf) {
     u.add(torus(0.068, 0.032), o.scarf, { p: [0, 0.215, 0], r: [PI / 2 - 0.1, 0, 0] });
     u.add(lock([[0.04, 0.215, -0.07], [0.1, 0.2, -0.2], [0.16, 0.12, -0.32], [0.24, 0.13, -0.4]], 0.052, { flat: 0.2, from: [0, -1, 0] }), o.scarf);
@@ -616,7 +624,7 @@ export class Chibi {
 const SKIN = '#ffe0cc', PALE = '#fff0ea', TAN = '#e8b08a';
 export const LOOKS = {
   // heroes
-  ria: { skin: SKIN, face: { eyes: '#f0a320', mouth: 'smile' }, hair: 'pony', hairColor: '#86ecc4', hairDark: '#43c795', top: '#f6f9fc', trim: '#3fd6a0', inner: '#22304f', hood: '#f6f9fc', sleeve: 'short', shorts: '#2c3e66', legs: SKIN, sock: '#2c3e66', boots: '#7a4b32', belt: '#7a4b32', weapon: 'bow', glove: '#7a4b32', glowColor: '#6fffc4' },
+  ria: { skin: SKIN, face: { eyes: '#f0a320', mouth: 'smile' }, hair: 'pony', hairColor: '#86ecc4', hairDark: '#43c795', top: '#f6f9fc', trim: '#3fd6a0', inner: '#22304f', hood: '#f6f9fc', sleeve: 'short', shorts: '#2c3e66', legs: SKIN, sock: '#2c3e66', boots: '#7a4b32', belt: '#7a4b32', weapon: 'bow', glove: '#7a4b32', glowColor: '#6fffc4', quiver: '#9a623c' },
   nova: { skin: SKIN, face: { eyes: '#9b5cf6', mouth: 'smile' }, hair: 'long', hairColor: '#b79cff', hairDark: '#8d6be8', top: '#3c2d78', trim: '#ffd25a', ribbon: '#ff6fa8', skirt: '#4a3794', skirtLen: 0.1, sleeve: 'wide', cape: '#2b2058', capeTrim: '#ffd25a', boots: '#3a2a5e', legs: '#2b2350', hatKind: 'witch', hat: '#3c2d78', weapon: 'staff', glowColor: '#b99bff' },
   kai: { skin: SKIN, face: { eyes: '#1f8ff0', style: 'sharp', mouth: 'flat' }, hair: 'spiky', hairColor: '#3f7fe8', hairDark: '#2a56b0', top: '#26325c', trim: '#8fd0ff', armor: '#dfe8f6', gem: '#6fd8ff', scarf: '#ff5a5f', coat: '#2f3f74', legs: '#232b47', boots: '#56617f', weapon: 'spear', glowColor: '#7fdcff', glove: '#2a2f45' },
   rex: { skin: TAN, face: { eyes: '#e8871e', style: 'sharp', mouth: 'fang' }, hair: 'swept', hairColor: '#e8edf7', hairDark: '#b9c2da', top: '#33303f', trim: '#ffb52e', coat: '#8a3b34', sleeveColor: '#8a3b34', scarf: '#ffb52e', legs: '#2b2b38', boots: '#4a3428', addons: ['goggles'], lens: '#ffcf6a', weapon: 'gun', offhand: 'gun', glowColor: '#ffc24a', glove: '#3a2a22' },

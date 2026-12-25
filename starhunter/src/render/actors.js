@@ -4,6 +4,7 @@ import { DOT } from './fx.js';
 import { AFFIXES } from '../game/data.js';
 import { chibi } from './chibi.js';
 import { Creature } from './creatures.js';
+import { CustomModel, hasCustom } from './custom.js';
 
 const AFFIX_COLORS = Object.fromEntries(Object.entries(AFFIXES).map(([k, v]) => [k, v.color]));
 
@@ -21,8 +22,8 @@ export class HeroModel {
   constructor(hero) {
     this.hero = hero;
     this.group = new THREE.Group();
-    this.c = chibi(hero.id);
-    this.height = 1.2;
+    this.c = makeFigure(hero.id);
+    this.height = 1.4;
     this.c.obj.scale.setScalar(this.height);
     this.body = new THREE.Group();
     this.body.add(this.c.obj);
@@ -83,7 +84,7 @@ export class HeroModel {
     this.shield.material.opacity = 0.14 + Math.sin(this.t * 3) * 0.05;
     if (this.orb) {
       const a = this.body.rotation.y + 0.9;
-      this.orb.position.set(Math.sin(a) * 0.38, 0.9 + Math.sin(this.t * 3) * 0.06, Math.cos(a) * 0.38);
+      this.orb.position.set(Math.sin(a) * 0.38, 1.05 + Math.sin(this.t * 3) * 0.06, Math.cos(a) * 0.38);
       this.orb.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), -this.body.rotation.y);
       this.orb.scale.setScalar(1 + p.shootAnim * 2);
     }
@@ -106,6 +107,7 @@ const CREATURES = {
   golemite: ['golem', { palette: 'golemite' }], golem: ['golem', { palette: 'golem' }], titan: ['golem', { palette: 'titan' }],
 };
 export function makeFigure(type) {
+  if (hasCustom(type)) return new CustomModel(type);
   const c = CREATURES[type];
   return c ? new Creature(...c) : chibi(type);
 }
@@ -120,7 +122,7 @@ export class EnemyModel {
     this.figure = figure;
     this.mats = figure.mats;
     this.creature = figure instanceof Creature;
-    let scale = e.height * 0.95;
+    let scale = e.height * 1.05;
     if (this.creature) {
       const k = figure.kind;
       if (k === 'bat') scale = e.r / 0.32 * 1.2;

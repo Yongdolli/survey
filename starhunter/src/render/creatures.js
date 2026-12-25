@@ -226,7 +226,7 @@ const BUILD = {
 };
 
 export const GOLEMS = {
-  golem: { stone: '#aab79a', dark: '#6e7a66', tuft: '#6fc456', eye: '#ffe25a', horn: '#8a6a44' },
+  golem: { stone: '#8c9c80', dark: '#56624f', tuft: '#6fc456', eye: '#ffe25a', horn: '#8a6a44' },
   golemite: { stone: '#b7a6e0', dark: '#6f5fa0', eye: '#8ff4ff', crystal: '#d58aff' },
   titan: { stone: '#5a3a3c', dark: '#35222a', eye: '#ffd23a', horn: '#ff8a2a', lava: true },
 };

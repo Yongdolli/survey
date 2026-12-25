@@ -18,6 +18,8 @@
 - **정예 특성**: 정예는 신속·폭발·보호막·분열·광폭·냉기·흡혈 중 한두 개를 가지고 나온다.
 - **스킬 48개와 융합 13개**: 유도·분열 화살, 처형, 낙뢰, 서리 오라, 연쇄 폭발, 가시 갑옷 등이 새로 들어가고, 눈보라·사신의 낫·뇌신·연쇄 화염·철벽·추적자 융합이 열린다.
 - **연속 처치**와 판이 끝난 뒤의 **영구 강화** (재능 8가지).
+- **이야기**: 떨어진 별 `별이`와 함께 빼앗긴 별을 되찾는다. 땅에 들어설 때와 보스 앞뒤, 결말에 대사가 나오고 영웅마다 말투가 다르다. 보스와 필살기에는 컷인이 붙는다. 대사는 한 번씩만 나오고 건너뛸 수 있다.
+- **애니풍 화면**: 셀 셰이딩, 잉크 외곽선, 코드로 빚은 SD 캐릭터와 몬스터.
 
 ## 조작
 
@@ -44,6 +46,11 @@ npm run bot        # 봇이 판을 돌려 보고 도달한 방을 알려 준다 
 
 - `src/game/`: 규칙만 있고 그리기는 없다. `sim.js`가 한 판을, `rooms.js`가 방 배치와 적 웨이브를, `skills.js`가 스킬과 융합을, `data.js`가 적·보스·장·영웅·모드를, `gear.js`가 장비를 정한다.
 - `src/render/`: three.js 장면. `view.js`가 게임 상태를 읽고 사건을 효과로 바꾼다.
-- `src/ui/`, `src/audio.js`, `src/meta.js`: HUD와 화면, 합성 사운드, 저장.
+- `src/ui/`, `src/audio.js`, `src/meta.js`: HUD와 화면(`talk.js`는 대사와 컷인), 합성 사운드, 저장.
 
-3D 모델은 [Kenney](https://www.kenney.nl)의 CC0 에셋이다 (`src/assets/kenney/*/License.txt`). 소리는 모두 코드로 합성한다.
+영웅, 적, 보스는 모두 코드로 만든 것이다 (`src/render/chibi.js`, `creatures.js`). 지형 소품은 [Kenney](https://www.kenney.nl)의 CC0 에셋이다 (`src/assets/kenney/*/License.txt`). 소리는 모두 코드로 합성한다.
+
+## 그림과 3D 모델 바꾸기
+
+- 초상화 일러스트: [`src/assets/art/`](src/assets/art/README.md)에 파일을 넣는다.
+- 3D 모델(`.glb`): [`src/assets/models/`](src/assets/models/README.md)에 파일을 넣는다.

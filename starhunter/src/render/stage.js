@@ -47,7 +47,7 @@ export function createStage(canvas) {
   composer.addPass(new OutputPass());
   // anime grade: richer colour, warm light in the highlights, cool shadows, soft vignette
   composer.addPass(new ShaderPass({
-    uniforms: { tDiffuse: { value: null }, sat: { value: 1.14 } },
+    uniforms: { tDiffuse: { value: null }, sat: { value: 1.08 } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: `uniform sampler2D tDiffuse; uniform float sat; varying vec2 vUv;
       void main(){

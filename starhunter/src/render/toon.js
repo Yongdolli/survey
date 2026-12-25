@@ -11,6 +11,8 @@ gradient.needsUpdate = true;
 
 function addRim(shader) {
   shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+    // characters never sink into a dark night: their own colour is the floor
+    outgoingLight = max(outgoingLight, diffuseColor.rgb * 0.55);
     float rimK = 1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
     outgoingLight += (diffuseColor.rgb * 0.6 + 0.4) * smoothstep(0.62, 0.72, rimK) * 0.32 * clamp(normal.y + 0.7, 0.0, 1.0);
     #include <opaque_fragment>`);
@@ -36,6 +38,9 @@ export function outlineMat(width = 0.018, color = '#241a33') {
       vec3 oNormal = normal;
       #ifdef USE_INSTANCING
         oNormal = mat3(instanceMatrix) * oNormal;
+      #endif
+      #ifdef USE_SKINNING
+        oNormal = objectNormal; // follows the bones
       #endif
       mvPosition.xyz += normalize(normalMatrix * oNormal) * outlineWidth;
       gl_Position = projectionMatrix * mvPosition;`);

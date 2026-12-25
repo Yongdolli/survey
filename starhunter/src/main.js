@@ -10,14 +10,18 @@ import { ALL } from './game/skills.js';
 import { createHud, showCards, hideCards, showShop, hideShop, ownedHtml, statsHtml, renderHeroes, renderTalents, renderModes, renderGear, lootHtml } from './ui/hud.js';
 import { initAudio, sfx, setTrack, tickMusic, setVolumes } from './audio.js';
 import { load, save } from './meta.js';
+import { createTalk } from './ui/talk.js';
+import { portrait } from './render/portraits.js';
+import { prologue, CHAPTER_TALK, BOSS_TALK, ending, voice } from './game/story.js';
 
 const $ = (id) => document.getElementById(id);
 const touch = matchMedia('(pointer: coarse)').matches;
 if (touch) document.body.classList.add('touch');
 
-let stage, view, hud, numbers, game = null;
+let stage, view, hud, numbers, talk, game = null;
+let scenes = []; // story beats waiting for a quiet moment
 let preview = 'ria';
-let mode = 'loading'; // home | play | cards | shop | pause | door | result
+let mode = 'loading'; // home | play | story | cards | shop | pause | door | result
 const meta = load();
 let hitstop = 0, cardDelay = 0, endTimer = 0, dashQueued = false, ultQueued = false, tipsShown = {};
 let menuSpin = 0;
@@ -28,6 +32,11 @@ const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0, active: false };
 addEventListener('keydown', (e) => {
   if (e.repeat) { if (['Space', 'ShiftLeft', 'ShiftRight'].includes(e.code)) e.preventDefault(); return; }
   initAudio();
+  if (mode === 'story') {
+    if (['Space', 'Enter'].includes(e.code)) { e.preventDefault(); talk.next(); }
+    else if (e.code === 'Escape') talk.skip();
+    return;
+  }
   keys.add(e.code);
   if (['Space', 'ShiftLeft', 'ShiftRight'].includes(e.code)) { dashQueued = true; e.preventDefault(); }
   if (['KeyQ', 'KeyE', 'KeyF'].includes(e.code)) ultQueued = true;
@@ -109,7 +118,7 @@ function pump(events) {
     view.handle(ev);
     switch (ev.type) {
       case 'shoot': sfx(ev.focus ? 'focus' : { nova: 'orb', mira: 'orb', rex: 'gun' }[g.hero.id] || 'shoot'); break;
-      case 'ult': sfx('ult'); hud.toast(g.hero.ult.name, g.hero.name, 'ult', g.hero.color); break;
+      case 'ult': sfx('ult'); talk.ult(g.hero); hitstop = Math.max(hitstop, 0.3); break;
       case 'shieldblock': sfx('shieldhit'); tip('shield', '<b>방패병</b>은 앞에서 오는 화살을 막아요. 옆으로 돌거나 <b>집중 사격</b>으로 뚫어요', 4200); break;
       case 'evade': sfx('evade'); break;
       case 'puff': sfx('puff'); break;
@@ -139,13 +148,25 @@ function pump(events) {
       case 'levelup': sfx('levelup'); cardDelay = 0.35; break;
       case 'clear':
         sfx('clear');
-        if (g.kind === 'boss') { if (!g.won) hud.toast('보스 처치!', CHAPTERS[g.chapter].name + ' 정복', 'boss'); }
+        if (g.kind === 'boss') {
+          if (!g.won) {
+            hud.toast('보스 처치!', CHAPTERS[g.chapter].name + ' 정복', 'boss');
+            const b = g.C.boss;
+            tell('down_' + b, [...BOSS_TALK[b].down, voice(g.hero.id, 'win')]);
+          }
+        }
         else if (g.kind === 'horde') hud.toast('대군 격퇴!', '골드 더미와 희귀 스킬', 'shine');
         else if (g.kind !== 'treasure' && g.kind !== 'spring' && g.kind !== 'shop') hud.toast('방 정리!', g.combo >= 10 ? `${g.combo} 연속 처치` : '');
         break;
       case 'doors': if (!g.won) { sfx('door'); tip('doors', '문 위의 표시를 보고 <b>다음 방을 골라</b> 걸어 들어가요', 4000); } break;
       case 'room': onRoom(); break;
-      case 'boss': sfx('boss'); setTrack(ev.e.type === 'sovereign' ? 'final' : 'boss'); hud.toast(ev.e.def.name, ev.e.def.title, 'boss'); break;
+      case 'boss': {
+        sfx('boss'); setTrack(ev.e.type === 'sovereign' ? 'final' : 'boss');
+        const b = ev.e.type;
+        if (!window.__sh.nostory) scenes.push({ cut: b });
+        tell('boss_' + b, [...BOSS_TALK[b].intro, voice(g.hero.id, 'ready')]);
+        break;
+      }
       case 'phase2': sfx('boss'); hud.toast(ev.third ? '최후의 발악!' : '분노!', ev.third ? '모든 패턴이 훨씬 빨라져요' : '패턴이 빨라져요', 'boss'); break;
       case 'bossmove': if (ev.pattern === 'laser') setTimeout(() => sfx('laser'), 1000); break;
       case 'blinkwarn': sfx('warn'); break;
@@ -159,7 +180,9 @@ function pump(events) {
       case 'charge': sfx('charge'); break;
       case 'revive': sfx('levelup'); hud.toast('되살아났다!', '두 번째 기회'); break;
       case 'dead': sfx('dead'); setTrack(null); endTimer = 1.8; break;
-      case 'victory': sfx('victory'); setTrack('calm'); hud.toast(g.mode === 'act2' ? '별의 정원 정복' : '탑 정복', `${BOSSES[g.C.boss].name}을(를) 물리쳤어요`, 'shine'); endTimer = 3; break;
+      case 'victory': sfx('victory'); setTrack('calm'); hud.toast(g.mode === 'act2' ? '별의 정원 정복' : '탑 정복', `${BOSSES[g.C.boss].name}을(를) 물리쳤어요`, 'shine'); endTimer = 3;
+        tell('end_' + g.mode, [...BOSS_TALK[g.C.boss].down, ...ending(g.hero.id, g.mode === 'act2')]);
+        break;
       case 'door': break;
     }
   }
@@ -178,6 +201,7 @@ function onRoom() {
   document.body.dataset.ch = g.chapter;
   setTrack(g.kind === 'boss' ? (g.C.boss === 'sovereign' ? 'final' : 'boss') : rest ? 'calm' : ['forest', 'canyon', 'frost', 'crystal', 'volcano', 'garden'][g.chapter]);
   if (g.room === 0) {
+    if (g.mode !== 'endless') tell('land' + g.chapter, CHAPTER_TALK[g.chapter]);
     if (g.leg > 0 || g.mode !== 'act1') hud.toast(CHAPTERS[g.chapter].name, g.endless ? `무한의 탑 ${g.floor}층` : `${g.chapter + 1}장`);
   }
   else if (g.kind === 'horde') hud.toast('대군 습격!', '세 번 몰려와요 — 버티면 큰 보상', 'boss');
@@ -189,6 +213,29 @@ function onRoom() {
   else if (g.kind === 'treasure') hud.toast('보물 방', '상자를 열어 봐요', 'shine');
   else if (g.kind === 'shop') hud.toast('상점', '상인에게 다가가요');
   else if (g.kind === 'spring') hud.toast('샘', '샘물에 들어가면 회복');
+}
+
+// ---------------------------------------------------------- story
+// queue a conversation; each one plays only the first time
+function tell(id, lines) {
+  if (window.__sh.nostory || meta.seen[id]) return;
+  meta.seen[id] = true;
+  save(meta);
+  scenes.push({ lines });
+}
+
+function playScene() {
+  const sc = scenes.shift();
+  mode = 'story';
+  stick.active = false; stick.id = null; stick.x = stick.y = 0; stickEl.classList.add('hidden');
+  const g = game;
+  const run = sc.cut ? talk.boss(sc.cut) : talk.play(sc.lines, g.hero.id);
+  run.then(() => {
+    if (game !== g || mode !== 'story') return;
+    mode = 'play';
+    keys.clear(); dashQueued = ultQueued = false;
+    if (!scenes.length) startTip();
+  });
 }
 
 // ---------------------------------------------------------- flow
@@ -209,6 +256,8 @@ function newGame(heroId, demo = false, runMode = 'act1') {
 function goHome() {
   mode = 'home';
   hideAll();
+  talk.reset();
+  scenes = [];
   $('home').classList.remove('hidden');
   hud.show(false);
   preview = meta.hero;
@@ -230,7 +279,7 @@ function renderHome() {
     if (meta.heroes.includes(id)) { meta.hero = id; save(meta); }
     newGame(id, true);
     renderHome();
-  });
+  }, portrait);
 }
 
 function buyHero(id) {
@@ -266,14 +315,19 @@ function startRun(runMode = meta.lastMode || 'act1') {
   sfx('click');
   hideAll();
   hud.reset();
+  talk.reset();
+  scenes = [];
   newGame(meta.hero, false, runMode);
   tipsShown = {};
   mode = 'play';
   hud.show(true);
   hitstop = 0; endTimer = 0; cardDelay = 0.4;
+  if (runMode === 'act1') tell('prologue', prologue(meta.hero));
   onRoom();
-  tip('start', '<b>움직이면</b> 피하고, <b>멈추면</b> 가장 가까운 적을 자동으로 쏴요', 4500);
+  portrait(meta.hero, 'angry'); // ready for the first ultimate
+  if (!scenes.length) startTip();
 }
+const startTip = () => tip('start', '<b>움직이면</b> 피하고, <b>멈추면</b> 가장 가까운 적을 자동으로 쏴요', 4500);
 
 let cardsOpenedAt = 0;
 function openCards() {
@@ -439,6 +493,7 @@ function frame(now) {
         cardDelay = 0.4;
       }, 320);
     }
+    if (mode === 'play' && g.state !== 'dead' && scenes.length) playScene();
     if (mode === 'play' && g.state === 'play' && (g.pendingCards > 0 || g.extraCards.length)) {
       cardDelay -= realDt;
       if (cardDelay <= 0) openCards();
@@ -452,12 +507,15 @@ function frame(now) {
     hud.update(g, realDt, view);
   } else if (mode === 'home') {
     menuSpin += realDt;
-    g.p.face = 0.35 + Math.sin(menuSpin * 0.6) * 0.5;
+    g.p.face = -0.1 + Math.sin(menuSpin * 0.6) * 0.3;
     viewDt = dt;
     stage.zoom += (0.4 - stage.zoom) * Math.min(1, realDt * 3);
     stage.menuK += (1 - stage.menuK) * Math.min(1, realDt * 3);
   } else if (mode === 'result') {
     viewDt = dt * 0.5;
+  } else if (mode === 'story') {
+    g.p.moving = false;
+    viewDt = dt;
   }
   if (mode !== 'home') { const zt = window.__sh.zoom ?? (g.kind === 'boss' ? 1.02 + (g.boss?.height || 3) * 0.042 : g.kind === 'horde' ? 1.06 : 1); stage.zoom += (zt - stage.zoom) * Math.min(1, realDt * 2.5); stage.menuK += (0 - stage.menuK) * Math.min(1, realDt * 2.5); }
   if (!meta.settings.shake) stage.shake = 0;
@@ -472,6 +530,7 @@ function frame(now) {
   numbers = new Numbers($('nums'), stage);
   view = createView(stage, numbers);
   hud = createHud();
+  talk = createTalk(sfx);
   hud.onUltReady = () => { if (mode === 'play') { sfx('ready'); tip('ult', touch ? '<b>필살기 준비!</b> 오른쪽 아래 빛나는 별 버튼을 눌러요' : '<b>필살기 준비!</b> Q 키를 눌러 써요', 4000); } };
   applySettings();
   goHome();

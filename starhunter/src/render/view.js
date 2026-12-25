@@ -752,7 +752,7 @@ export function createView(stage, numbers) {
     arena.update(dt);
     fx.update(dt);
     // in a boss room the camera leans toward the boss so the giants stay in frame
-    const bz = game.boss && !game.boss.dead ? p.z + (game.boss.z - p.z) * Math.min(0.4, game.boss.height * 0.065) : p.z;
+    const bz = game.boss && !game.boss.dead ? p.z + (game.boss.z - p.z) * Math.min(0.55, game.boss.height * 0.14) : p.z;
     stage.update(realDt, p.x, bz);
     numbers.update(realDt);
   }

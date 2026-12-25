@@ -3,6 +3,7 @@
 // Each pack shares one colormap texture; tools/prepare-assets.mjs strips it from the models.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { loadCustom } from './custom.js';
 import { toon } from './toon.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -67,6 +68,7 @@ export async function loadAssets() {
     images[pack] = await loadImage(url);
     textures[pack] = textureFrom(images[pack]);
   }
+  await loadCustom();
   const loader = new GLTFLoader();
   await Promise.all(Object.entries(MODEL_FILES).map(async ([path, url]) => {
     const name = path.split('/').at(-1).replace('.glb', '');

@@ -216,12 +216,12 @@ export function statsHtml(rows) {
 }
 
 // ---------------------------------------------------------- home
-export function renderHeroes(meta, preview, onSelect) {
+export function renderHeroes(meta, preview, onSelect, face) {
   const max = { hp: 700, speed: 4.5 };
   $('heroes').innerHTML = HEROES.map((h) => {
     const owned = meta.heroes.includes(h.id);
     return `<button class="hero ${preview === h.id ? 'sel' : ''} ${owned ? '' : 'locked'}" style="--c:${h.color}" data-id="${h.id}" aria-pressed="${preview === h.id}">
-      <h3>${h.name}</h3><div class="role">${h.role}</div>${owned ? '' : `<span class="lock">${GLYPH.lock}</span>`}
+      <img src="${face(h.id)}" alt=""><h3>${h.name}</h3><div class="role">${h.role}</div>${owned ? '' : `<span class="lock">${GLYPH.lock}</span>`}
     </button>`;
   }).join('');
   $('heroes').querySelectorAll('.hero').forEach((b) => { b.onclick = () => onSelect(b.dataset.id); });
