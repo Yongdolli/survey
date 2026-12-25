@@ -3,7 +3,7 @@
 // Each pack shares one colormap texture; tools/prepare-assets.mjs strips it from the models.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { toon } from './toon.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const MODEL_FILES = import.meta.glob('../assets/kenney/*/*.glb', { query: '?inline', import: 'default', eager: true });
@@ -76,9 +76,9 @@ export async function loadAssets() {
     models[name] = { scene: gltf.scene, animations: gltf.animations, size, box, pack: path.split('/').at(-2) };
   }));
 
-  const std = (map, o = {}) => new THREE.MeshStandardMaterial({ map, roughness: 0.78, metalness: 0, ...o });
+  // the world is cel shaded like the characters (no rim light on flat tiles)
+  const std = (map) => toon({ map }, { rim: false });
   mats.td = std(textures.td);
-  mats.chars = std(textures.chars, { roughness: 0.7 });
   // Frost palette for the snow chapter's crystals and trim.
   const isOrange = (h, s) => (h <= 45 || h >= 345) && s > 0.35;
   const isPink = (h, s) => h >= 255 && h <= 330 && s > 0.3;
@@ -120,24 +120,4 @@ export function geometry(name) {
   });
   geoCache[name] = mergeGeometries(parts);
   return geoCache[name];
-}
-
-// An animated character: its own skeleton, a mixer and named actions.
-export function character(name, material) {
-  const src = models[name];
-  const obj = cloneSkinned(src.scene);
-  obj.traverse((o) => {
-    if (o.isMesh) { o.material = material; o.castShadow = true; o.frustumCulled = false; }
-  });
-  const mixer = new THREE.AnimationMixer(obj);
-  const actions = {};
-  for (const clip of src.animations) actions[clip.name] = mixer.clipAction(clip);
-  return { obj, mixer, actions, size: src.size };
-}
-
-// A named part of a character (for example 'arm-right'), to hang gear on.
-export function characterNode(obj, name) {
-  let found = null;
-  obj.traverse((o) => { if (!found && o.name === name) found = o; });
-  return found;
 }

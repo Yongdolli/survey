@@ -1,6 +1,7 @@
 // The room: floor tiles, the forest around it, rocks, water, pots and the three gates in the top wall.
 import * as THREE from 'three';
 import { mats, geometry, modelBox, modelSize } from './assets.js';
+import { toon, outlineMat, hull } from './toon.js';
 import { ARENA_W as W, ARENA_H as H, ROOM_TYPES } from '../game/data.js';
 import { FLOOR, ROCK, WATER, POT, mulberry } from '../game/rooms.js';
 
@@ -35,7 +36,7 @@ export class Arena {
     this.time = 0;
     this.TS = 1 / modelSize('tile').x;
     // ground far beyond the ring so the horizon never shows a gap
-    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#7cc46a', roughness: 1 }));
+    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200).rotateX(-Math.PI / 2), toon({ color: '#7cc46a' }, { rim: false }));
     this.ground.position.set(W / 2, -0.18, H / 2);
     this.ground.receiveShadow = true;
     scene.add(this.ground);
@@ -46,8 +47,8 @@ export class Arena {
     this.potGeo = new THREE.LatheGeometry([
       [0, 0], [0.2, 0.02], [0.3, 0.16], [0.32, 0.3], [0.26, 0.46], [0.16, 0.54], [0.17, 0.62], [0.2, 0.64], [0, 0.64],
     ].map(([x, y]) => new THREE.Vector2(x, y)), 14);
-    this.potMat = new THREE.MeshStandardMaterial({ color: '#c47a45', roughness: 0.7 });
-    this.potBand = new THREE.MeshStandardMaterial({ color: '#ffd27a', roughness: 0.5, emissive: '#5a3a10', emissiveIntensity: 0.3 });
+    this.potMat = toon({ color: '#d98a50' });
+    this.potBand = toon({ color: '#ffd27a', emissive: '#5a3a10', emissiveIntensity: 0.3 });
     this.buildGates();
   }
 
@@ -70,6 +71,11 @@ export class Arena {
     });
     m.receiveShadow = receive; m.castShadow = cast;
     this.group.add(m);
+    if (cast) { // ink outline round trees and rocks, sharing the same placements
+      const o = new THREE.InstancedMesh(hull(geo), outlineMat(0.022, '#2a2440'), list.length);
+      o.instanceMatrix = m.instanceMatrix;
+      this.group.add(o);
+    }
   }
 
   build(grid, C, seed) {
@@ -149,7 +155,7 @@ export class Arena {
         pot.castShadow = true;
         const band = new THREE.Mesh(new THREE.TorusGeometry(0.315, 0.035, 6, 18).rotateX(Math.PI / 2), this.potBand);
         band.position.y = 0.3;
-        g.add(pot, band);
+        g.add(pot, band, new THREE.Mesh(hull(this.potGeo), outlineMat(0.02)));
         g.position.set(x, 0, z);
         g.rotation.y = hash(i, j) * 6;
         this.group.add(g);
@@ -163,7 +169,7 @@ export class Arena {
   buildGates() {
     this.gateGroup = new THREE.Group();
     this.scene.add(this.gateGroup);
-    const stone = new THREE.MeshStandardMaterial({ color: '#8d8a9e', roughness: 0.85 });
+    const stone = toon({ color: '#a8a4c0' });
     const dark = new THREE.MeshStandardMaterial({ color: '#2b2838', roughness: 0.6, metalness: 0.4 });
     for (const x of GATES) {
       const g = new THREE.Group();

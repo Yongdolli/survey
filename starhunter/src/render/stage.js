@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { ARENA_W as W, ARENA_H as H } from '../game/data.js';
 
 export function createStage(canvas) {
@@ -11,7 +12,7 @@ export function createStage(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.0;
 
   const scene = new THREE.Scene();
@@ -44,6 +45,21 @@ export function createStage(canvas) {
   const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.45, 0.45, 1.0);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
+  // anime grade: richer colour, warm light in the highlights, cool shadows, soft vignette
+  composer.addPass(new ShaderPass({
+    uniforms: { tDiffuse: { value: null }, sat: { value: 1.14 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform sampler2D tDiffuse; uniform float sat; varying vec2 vUv;
+      void main(){
+        vec3 c = texture2D(tDiffuse, vUv).rgb;
+        float l = dot(c, vec3(0.299, 0.587, 0.114));
+        c = mix(vec3(l), c, sat);
+        c += mix(vec3(-0.012, -0.004, 0.026), vec3(0.022, 0.01, -0.012), smoothstep(0.15, 0.85, l));
+        vec2 d = vUv - 0.5;
+        c *= 1.0 - smoothstep(0.32, 0.85, dot(d, d) * 1.7) * 0.32;
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+  }));
 
   let quality = 'high';
   try { quality = localStorage.getItem('sh-quality') || (mobile ? 'mid' : 'high'); } catch { quality = mobile ? 'mid' : 'high'; }
