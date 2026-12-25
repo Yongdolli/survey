@@ -157,10 +157,11 @@ export function createEffects(scene, camera, renderer, overlay) {
   const arrowMat = mats.td;
   const shellGeo = geometry('weapon-ammo-cannonball').clone().scale(1.7, 1.7, 1.7);
   const shellMat = mats.td;
+  const rockGeo = geometry('weapon-ammo-boulder').clone().scale(2.9, 2.9, 2.9);
   const boltGeo = new THREE.OctahedronGeometry(0.22, 0).scale(1, 2.2, 1);
   const boltMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 2.6, 3.2) });
   function addProjectile(p) {
-    const m = p.bolt ? new THREE.Mesh(boltGeo, boltMat) : new THREE.Mesh(p.kind === 'arrow' ? arrowGeo : shellGeo, p.kind === 'arrow' ? arrowMat : shellMat);
+    const m = p.bolt ? new THREE.Mesh(boltGeo, boltMat) : new THREE.Mesh(p.kind === 'arrow' ? arrowGeo : p.rock ? rockGeo : shellGeo, p.kind === 'arrow' ? arrowMat : shellMat);
     m.castShadow = true;
     m.position.set(p.pos.x, p.pos.y, p.pos.z);
     scene.add(m);
@@ -196,7 +197,7 @@ export function createEffects(scene, camera, renderer, overlay) {
   // ---- Meteors ----
   const meteors = [];
   const meteorGeo = new THREE.DodecahedronGeometry(0.9, 0);
-  const meteorMat = new THREE.MeshStandardMaterial({ color: '#4a2a1a', emissive: '#ff5a1a', emissiveIntensity: 2.2, flatShading: true });
+  const meteorMat = new THREE.MeshStandardMaterial({ color: '#4a2a1a', emissive: '#ff5a1a', emissiveIntensity: 1.4, flatShading: true });
   function meteor(m) {
     const warn = ring({ x: m.x, y: 0, z: m.z }, 4.6, '#ff5a3a', m.t, { from: 1, hold: true });
     const rock = new THREE.Mesh(meteorGeo, meteorMat);

@@ -94,7 +94,7 @@ export function createScene(canvas) {
   // Post-processing: bloom for glowing magic, SMAA for clean edges.
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.7, 0.45, 1.15);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.4, 1.0);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
   const smaa = mobile ? null : new SMAAPass();
@@ -102,15 +102,15 @@ export function createScene(canvas) {
 
   // ---- Time of day: 0 afternoon, 0.5 sunset, 1 night ----
   const KEYS = {
-    top: ['#3d7fd6', '#4256a8', '#0d1838'],
-    horizon: ['#ffd3a8', '#ff9468', '#3a3d7a'],
-    bottom: ['#4f8fe0', '#6c69bd', '#16204a'],
-    fog: ['#f3cfb0', '#e8a088', '#202a55'],
-    sun: ['#ffe2bf', '#ffaa70', '#a9bcff'],
+    top: ['#2f79dc', '#4256a8', '#0d1838'],
+    horizon: ['#cfe9ff', '#ff9468', '#3a3d7a'],
+    bottom: ['#8cc3f5', '#6c69bd', '#16204a'],
+    fog: ['#cfe5f7', '#e8a088', '#202a55'],
+    sun: ['#fff0d2', '#ffaa70', '#a9bcff'],
     hemiSky: ['#bcd8ff', '#ffc6b0', '#5468b8'],
-    hemiGround: ['#8a6a4a', '#7a4a4a', '#252645'],
+    hemiGround: ['#93a06a', '#7a4a4a', '#252645'],
   };
-  const NUM = { sunI: [2.35, 1.9, 0.85], hemiI: [1.15, 1.0, 0.8], rimI: [0.6, 0.9, 0.35], exp: [1.05, 1.0, 1.0], sunY: [0.42, 0.12, 0.5], bloom: [0.7, 0.8, 0.95] };
+  const NUM = { sunI: [2.6, 2.0, 0.95], hemiI: [1.25, 1.05, 0.95], rimI: [0.6, 0.9, 0.35], exp: [1.05, 1.0, 1.0], sunY: [0.42, 0.12, 0.5], bloom: [0.42, 0.5, 0.62] };
   const ca = new THREE.Color(), cb = new THREE.Color();
   function pick(arr, k, out) {
     const t = k * 2, i = Math.min(1, Math.floor(t)), f = t - i;
@@ -146,11 +146,11 @@ export function createScene(canvas) {
   let quality = 'high';
   function setQuality(q) {
     quality = q;
-    const low = q === 'low';
-    renderer.setPixelRatio(low ? 1 : Math.min(devicePixelRatio, mobile ? 1.5 : 2));
+    const low = q === 'low', mid = q === 'mid';
+    renderer.setPixelRatio(low || mid ? 1 : Math.min(devicePixelRatio, mobile ? 1.5 : 2));
     sun.castShadow = !low;
     bloom.enabled = !low;
-    if (smaa) smaa.enabled = !low;
+    if (smaa) smaa.enabled = q === 'high';
     resize();
   }
 
@@ -174,6 +174,43 @@ export function createScene(canvas) {
     t.x = THREE.MathUtils.clamp(t.x, -16, 16);
     t.z = THREE.MathUtils.clamp(t.z, -12, 12);
     t.y = 0;
+  }
+
+  // Place the camera so that all the given ground points fit inside the part of the screen
+  // the interface leaves free. margin: { l, r, t, b } as fractions of the canvas.
+  const fitV = new THREE.Vector3();
+  function frame(points, dir, margin) {
+    if (!points.length) return;
+    resize();
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const p of points) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
+    const target = new THREE.Vector3((x0 + x1) / 2, 0, (z0 + z1) / 2);
+    const d = dir.clone().normalize();
+    const L = -1 + margin.l * 2, R = 1 - margin.r * 2, T = 1 - margin.t * 2, B = -1 + margin.b * 2;
+    let dist = 24;
+    for (let pass = 0; pass < 40; pass++) {
+      camera.position.copy(target).addScaledVector(d, dist);
+      camera.lookAt(target);
+      camera.updateMatrixWorld();
+      let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+      for (const p of points) for (const y of [0, 2.6]) {
+        fitV.set(p.x, y, p.z).project(camera);
+        a0 = Math.min(a0, fitV.x); a1 = Math.max(a1, fitV.x); b0 = Math.min(b0, fitV.y); b1 = Math.max(b1, fitV.y);
+      }
+      // Slide so the island sits in the middle of the free area, then back off if it is too big.
+      const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+      const fwd = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), right);
+      const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * dist;
+      target.addScaledVector(right, ((a0 + a1) / 2 - (L + R) / 2) * half * camera.aspect * 0.9);
+      target.addScaledVector(fwd, ((b0 + b1) / 2 - (T + B) / 2) * half * 0.9 / Math.max(0.3, d.y));
+      if (a1 - a0 > R - L || b1 - b0 > T - B) dist *= 1.03;
+      else if (pass > 25) break;
+      if (dist > 74) { dist = 74; break; }
+    }
+    controls.target.copy(target);
+    clampTarget();
+    camera.position.copy(controls.target).addScaledVector(d, dist);
+    controls.update();
   }
 
   // Screen shake
@@ -200,7 +237,7 @@ export function createScene(canvas) {
   }
 
   Object.assign(api, {
-    renderer, scene, camera, controls, composer, render, addShake, mobile, sun, setTimeOfDay, setQuality,
+    renderer, scene, camera, controls, composer, render, frame, addShake, mobile, sun, setTimeOfDay, setQuality,
     get timeOfDay() { return tod; }, get quality() { return quality; },
     setShake(on) { shakeScale = on ? 1 : 0; },
   });

@@ -2,14 +2,16 @@
 // It drafts cards, places land pieces, builds towers that lengthen the route, buys upgrades
 // along one main path per tower, places its hero where the route passes most and uses the hero skill.
 // Usage: node tools/balance.mjs [runs] [first stage] [last stage]
+//   HARD=1 plays the nightmare version, PERKS=0 leaves the constellations empty.
 //   HERO=id:level:stars to fix the hero (default: one that grows with the stage), SKILL=1,0.6
 import { Game } from '../src/game/sim.js';
-import { TOWER_ORDER, TOWERS } from '../src/game/data.js';
+import { TOWER_ORDER, TOWERS, TOWER_UNLOCK, ENEMIES } from '../src/game/data.js';
 import { towerStats } from '../src/game/upgrades.js';
 import { GRID_W, GRID_H, tileToWorld } from '../src/game/map.js';
+import { perkNext } from '../src/game/perks.js';
 import { STAGES } from '../src/game/stages.js';
 
-const PRIORITY = ['training', 'chainPlus', 'overcharge', 'twin', 'shards', 'deepCold', 'bigShell', 'crit', 'precision', 'burn', 'execute', 'interest', 'bounty', 'discount', 'shield', 'meteorMaster', 'possess'];
+const PRIORITY = ['training', 'chainPlus', 'overcharge', 'twin', 'shards', 'deepCold', 'bigShell', 'crit', 'precision', 'burn', 'execute', 'interest', 'bounty', 'discount', 'shield', 'meteorMaster', 'possess', 'bond', 'lastStand', 'bright', 'bigRock', 'haste', 'drummer'];
 
 function coverage(g, x, z, range) {
   let n = 0;
@@ -30,6 +32,8 @@ function power(type, pa, pb) {
   if (s.splash) p *= 2.0;
   if (s.chains) p *= 1 + s.chains * 0.5;
   if (s.slow) p *= 3.2;
+  if (s.lava) p *= 1 + s.lava * s.lavaT * 0.6;
+  if (type === 'mortar') p *= 0.6;
   if (s.chill || s.brittle) p *= 1.6;
   return p;
 }
@@ -88,9 +92,24 @@ function heroFor(stage) {
   return { id: ids[Math.floor(Math.random() * ids.length)], level: Math.min(30, 1 + Math.round((stage - 1) * 2.2)), stars: 1 + Math.floor((stage - 1) / 4) };
 }
 
+// Constellations a player of that stage would have: about two stars per cleared stage.
+function perksFor(stage) {
+  if (process.env.PERKS === '0') return {};
+  let left = Math.round((stage - 1) * 2.2);
+  const perks = {};
+  for (let guard = 0; guard < 40; guard++) for (const id of ['gold', 'training', 'lives', 'hero']) {
+    const c = perkNext(id, perks[id] || 0);
+    if (c != null && c <= left) { left -= c; perks[id] = (perks[id] || 0) + 1; }
+  }
+  return perks;
+}
+
 export function play(stage, skill) {
-  const hero = heroFor(stage);
-  const g = new Game({ mode: 'stage', stage, hero, seed: (Math.random() * 1e9) | 0 });
+  const hard = !!process.env.HARD;
+  const lv = hard ? 13 : stage;
+  const hero = heroFor(lv);
+  const towers = TOWER_ORDER.filter((t) => !TOWER_UNLOCK[t] || lv > TOWER_UNLOCK[t]);
+  const g = new Game({ hard, towers, perks: perksFor(lv), mode: 'stage', stage, hero, seed: (Math.random() * 1e9) | 0 });
   let timer = 0;
   const counts = {};
   let heroTimer = 0;
@@ -103,9 +122,9 @@ export function play(stage, skill) {
       timer = 1;
       let best = null;
       const base = g.board.routeLen;
-      const types = TOWER_ORDER.filter((t) => g.towerCost(t) <= g.gold);
+      const types = g.openTowers.filter((t) => t !== 'beacon' && g.towerCost(t) <= g.gold);
       // Flyers coming: value towers that can hit the air.
-      const fly = g.wavePreview().some((p) => p.type === 'bat');
+      const fly = g.wavePreview().some((p) => ENEMIES[p.type].flying);
       const airCount = g.towers.filter((t) => t.def.air).length;
       const airNeed = fly && airCount < 2 + g.waveIndex / 3 ? 2.2 : 1;
       if (types.length) {
@@ -121,7 +140,21 @@ export function play(stage, skill) {
           }
         }
       }
+      // One beacon among the first few towers, where it lights the most of them.
+      if (g.openTowers.includes('beacon') && g.towers.length >= 5 && !g.beacons.length && g.gold >= g.towerCost('beacon')) {
+        for (let r = 0; r < GRID_H; r++) for (let c = 0; c < GRID_W; c++) {
+          if (!g.canPlace(c, r)) continue;
+          const w = tileToWorld(c, r);
+          const n = g.towers.filter((t) => Math.hypot(t.x - w.x, t.z - w.z) < 4.6).length;
+          if (n >= 3 && (!best || 1000 + n > best.v)) best = { v: 1000 + n, act: () => g.build('beacon', c, r) };
+        }
+      }
       for (const t of g.towers) {
+        if (t.type === 'beacon') {
+          const cost = g.upgradeCost(t, 'a');
+          if (cost != null && cost < g.gold * 0.5 && !best) best = { v: 1, act: () => g.upgrade(t, 'a') };
+          continue;
+        }
         const main = (t.id % 2) ? 'a' : 'b';
         for (const path of [main, main === 'a' ? 'b' : 'a']) {
           const cost = g.upgradeCost(t, path);

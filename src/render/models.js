@@ -5,7 +5,7 @@ import { piece, mats, character, characterNode } from './assets.js';
 import { HEROES, RARITY } from '../game/heroes.js';
 
 const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85, ...o });
-const glow = (color, emissive, intensity = 2.5) => new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: intensity, flatShading: true, roughness: 0.3 });
+const glow = (color, emissive, intensity = 2.5) => new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: intensity * 0.55, flatShading: true, roughness: 0.3 });
 
 // Shared tower materials
 const M = {
@@ -14,6 +14,7 @@ const M = {
   frostStone: mat('#c9d8e3'), snow: mat('#f4fbff'), arcStone: mat('#5f5776'), arcDark: mat('#423c55'),
   red: mat('#d9473b'), blue: mat('#3f7fd9'), rope: mat('#d8c39a'),
   ice: glow('#bff4ff', '#46d2ff', 2.2), arc: glow('#f2b8ff', '#c03dff', 3.0), rune: glow('#e9a6ff', '#a530ff', 2.4),
+  lamp: glow('#fff6d0', '#ffc23a', 2.6),
   focus: glow('#fff2c8', '#ff9a3a', 3.2), focusRune: glow('#ffe1a6', '#ff8a2a', 2.2),
 };
 
@@ -40,6 +41,8 @@ const H = {
   'tower-round-bottom-a': 0.6, 'tower-round-bottom-b': 0.6, 'tower-round-middle-a': 0.6, 'tower-round-middle-b': 0.6,
   'tower-round-top-a': 0.5, 'tower-round-top-b': 0.5, 'tower-round-crystals': 0.909,
   'tower-square-bottom-a': 0.5, 'tower-square-middle-a': 0.5, 'tower-square-roof-a': 1.275,
+  'tower-square-bottom-b': 0.5, 'tower-square-middle-b': 0.5, 'tower-square-top-b': 0.5,
+  'tower-round-bottom-c': 0.6, 'tower-round-middle-c': 0.6, 'tower-round-top-c': 0.53,
 };
 
 function stack(g, names, material) {
@@ -153,12 +156,49 @@ export function buildTower(type, level, branch = null, ultimate = false) {
     g.add(parts.muzzle);
   }
 
+  if (type === 'mortar') {
+    const { lastBase } = stack(g, ['tower-square-bottom-b', ...(L > 0 ? ['tower-square-middle-b'] : []), 'tower-square-top-b'], mats.mortar);
+    const head = new THREE.Group();
+    head.position.y = lastBase + 0.34 * S;
+    g.add(head);
+    const w = piece('weapon-catapult', mats.td);
+    w.scale.setScalar(S * (1.15 + L * 0.13));
+    head.add(w);
+    parts.head = head;
+    w.traverse((o) => { if (o.name === 'catapult') parts.arm = o; });
+    parts.muzzle.position.set(0, 0.75 * S, -0.1 * S);
+    head.add(parts.muzzle);
+    if (br === 'b') {
+      // Fire jars: a brazier glows at each corner.
+      for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) add(g, new THREE.OctahedronGeometry(0.16, 0).scale(1, 1.5, 1), M.focus, x * 0.82, lastBase + 0.56 * S, z * 0.82, false);
+    } else if (br === 'a') {
+      const boulder = piece('weapon-ammo-boulder', mats.td);
+      for (const [x, z] of [[-0.8, 0.8], [0.85, 0.7], [0.8, -0.85]]) { const b = boulder.clone(); b.scale.setScalar(S * 1.2); b.position.set(x, 0.18, z); g.add(b); }
+    }
+  }
+
+  if (type === 'beacon') {
+    const { top } = stack(g, ['tower-round-bottom-c', ...(L > 0 ? ['tower-round-middle-c'] : []), 'tower-round-top-c'], mats.beacon);
+    const orb = add(g, new THREE.IcosahedronGeometry(0.34 + L * 0.07, 1), M.lamp, 0, top + 0.3, 0, false);
+    parts.orb = orb;
+    // Light shutters circle the flame; the wealthy path carries coins instead.
+    const n = 3 + L;
+    for (let i = 0; i < n; i++) {
+      const coin = br === 'b';
+      const sh = coin ? add(g, new THREE.CylinderGeometry(0.17, 0.17, 0.05, 12).rotateX(Math.PI / 2), M.gold, 0, 0, 0, false)
+        : add(g, new THREE.BoxGeometry(0.1, 0.42, 0.04), M.gold, 0, 0, 0, false);
+      parts.spinners.push({ obj: sh, orbit: { r: 0.72 + L * 0.06, y: top + 0.3, speed: coin ? 1.1 : 0.9, phase: (i / n) * Math.PI * 2 } });
+    }
+    parts.muzzle.position.copy(orb.position);
+    g.add(parts.muzzle);
+  }
+
   if (ultimate) addCrown(g, parts, type);
   return parts;
 }
 
 // Tier 4: a floating golden crown and a glowing halo mark the tower's final form.
-const ULT_COLOR = { arrow: '#ffd76a', cannon: '#ff8a3a', frost: '#8fe9ff', arcane: '#e08aff' };
+const ULT_COLOR = { arrow: '#ffd76a', cannon: '#ff8a3a', frost: '#8fe9ff', arcane: '#e08aff', mortar: '#a6e86a', beacon: '#ffe08a' };
 function addCrown(g, parts, type) {
   const box = new THREE.Box3().setFromObject(g);
   const top = box.max.y;
@@ -190,6 +230,7 @@ export function animateTower(parts, tower, time, dt) {
     // Recoil
     for (const w of parts.head.children) if (w.isObject3D && w.children.length) w.position.z = 0.05 - tower.fireFlash * 0.12;
   }
+  if (parts.arm) parts.arm.rotation.x = tower.fireFlash > 0 ? Math.sin(Math.min(1, tower.fireFlash) * Math.PI * 0.75) * 1.35 : 0;
   if (parts.lensHead && tower.aim) {
     const want = Math.atan2(tower.aim.x - tower.x, tower.aim.z - tower.z);
     let d = want - parts.lensHead.rotation.y;
@@ -218,7 +259,7 @@ export function animateTower(parts, tower, time, dt) {
       sp.obj.rotation.y += dt * 1.2;
     } else if (sp.pulse) {
       sp.obj.scale.setScalar(1 + Math.sin(time * 3 + tower.id) * 0.05);
-      sp.obj.material.emissiveIntensity = 2 + Math.sin(time * 4 + tower.id) * 0.8;
+      sp.obj.material.emissiveIntensity = 1.2 + Math.sin(time * 4 + tower.id) * 0.4;
     }
   }
 }
@@ -243,6 +284,8 @@ const CHARS = {
   golden: { file: 'character-zombie', height: 1.5, tint: '#ffd257', gold: true },
   titan: { file: 'character-robot', height: 3.7, tint: '#a3927c' },
   overlord: { file: 'character-knight', height: 4.1, tint: '#7a2f3f' },
+  charger: { file: 'character-male-b', height: 1.6, tint: '#ff9d86' },
+  phantom: { file: 'character-male-d', height: 1.5, tint: '#8b78d8' },
 };
 
 function buildCharacter(type) {
@@ -295,10 +338,23 @@ function buildCharacter(type) {
     wings.push({ bob: halo });
   }
   if (type === 'saboteur') wings.push({ blink: add(body, new THREE.SphereGeometry(0.09, 6, 4), glow('#ff6a3a', '#ff3a1a', 3.5), 0, def.height + 0.05, 0.08, false) });
+  if (type === 'charger') {
+    // Bull horns, so the charge is no surprise.
+    const bone = mat('#fff1d6');
+    for (const side of [-1, 1]) {
+      const h = add(body, new THREE.ConeGeometry(0.09, 0.42, 6), bone, side * 0.36, def.height * 0.95, 0.12);
+      h.rotation.z = -side * 1.0; h.rotation.x = 0.5;
+    }
+  }
+  if (type === 'phantom') {
+    material.transparent = true;
+    wings.push({ bob: add(body, new THREE.OctahedronGeometry(0.11, 0), glow('#e2d4ff', '#8a5cff', 3), 0, def.height + 0.22, 0, false) });
+  }
   if (def.gold) wings.push({ sparkle: true });
   return { group: g, body, legs: [], wings, mats: [material], height: def.height, mixer: c.mixer, actions: c.actions };
 }
 
+const M_HULL = () => mats.td;
 export function buildEnemy(type) {
   if (CHARS[type]) return buildCharacter(type);
   const g = new THREE.Group();
@@ -331,6 +387,35 @@ export function buildEnemy(type) {
     add(body, new THREE.IcosahedronGeometry(r * 0.45, 0).translate(0, r * 0.65, 0), mat('#3f9a2f'), 0, 0, -0.05, false);
     eyes(body, '#1a2410', r * 0.95, r * 0.8, r * 0.28, small ? 0.05 : 0.075);
     height = r * 1.5;
+  }
+
+  if (type === 'carrier' || type === 'skyfort') {
+    // Flying craft from the kit. The fortress carries a turret deck and two escort discs.
+    const fort = type === 'skyfort';
+    const hull = piece(fort ? 'enemy-ufo-c' : 'enemy-ufo-a', M_HULL());
+    hull.scale.setScalar(fort ? 3.4 : 1.7);
+    body.add(hull);
+    wings.push({ spin: hull, speed: fort ? 0.35 : 0.9 });
+    height = fort ? 2.3 : 1.2;
+    const light = add(body, new THREE.CylinderGeometry(fort ? 0.6 : 0.26, fort ? 1.5 : 0.7, fort ? 2.6 : 2.2, 16, 1, true).translate(0, fort ? -1.3 : -1.1, 0),
+      new THREE.MeshBasicMaterial({ color: fort ? '#d28aff' : '#ffb27a', transparent: true, opacity: 0.16, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }), 0, 0, 0, false);
+    void light;
+    if (fort) {
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + 0.4;
+        const t = piece('tower-square-roof-a', M_HULL());
+        t.scale.setScalar(0.62);
+        t.position.set(Math.cos(a) * 1.05, 1.05, Math.sin(a) * 1.05);
+        hull.add(t);
+        t.scale.multiplyScalar(1 / 3.4); t.position.multiplyScalar(1 / 3.4);
+      }
+      for (let i = 0; i < 2; i++) {
+        const d = piece('enemy-ufo-d', M_HULL());
+        d.scale.setScalar(0.9);
+        body.add(d);
+        wings.push({ escort: d, phase: i * Math.PI });
+      }
+    }
   }
 
   if (type === 'bat') {
@@ -378,9 +463,11 @@ export function animateEnemy(m, e, time, dt, scale) {
   const speedK = e.slowT > 0 ? 1 - e.slowMul : 1;
   const ph = time * (e.def.speed * 3.2) * speedK + e.id;
   const frozen = e.frozen > 0;
+  if (e.def.phase) m.mats[0].opacity = e.phaseT > 0 ? 0.22 : 1;
   if (m.mixer) {
     // Match the stride to the ground speed (the walk clip covers about 1.1 body heights per second).
-    m.actions.walk.timeScale = frozen ? 0 : (e.def.speed * speedK) / (m.height * 0.75);
+    m.actions.walk.timeScale = frozen ? 0 : (e.def.speed * (e.dashT > 0 ? 2.7 : speedK)) / (m.height * 0.75);
+    m.body.rotation.x = e.dashT > 0 ? 0.35 : 0;
     m.mixer.update(dt);
     for (const w of m.wings) {
       if (w.aura) { w.aura.rotation.y = time; w.aura.material.opacity = 0.4 + Math.sin(time * 3) * 0.15; }
@@ -391,7 +478,11 @@ export function animateEnemy(m, e, time, dt, scale) {
     const k = frozen ? 0 : Math.sin(ph * 1.6);
     m.body.scale.set(1 + k * 0.1, 1 - k * 0.14, 1 + k * 0.1);
   } else if (e.flying) {
-    m.body.position.y = Math.sin(ph * 0.8) * 0.2;
+    m.body.position.y = Math.sin(ph * (e.type === 'bat' ? 0.8 : 0.45)) * 0.2;
+    for (const w of m.wings) {
+      if (w.spin) w.spin.rotation.y = time * w.speed;
+      if (w.escort) { const a = time * 1.1 + w.phase; w.escort.position.set(Math.cos(a) * 2.5, 0.2 + Math.sin(a * 2) * 0.25, Math.sin(a) * 2.5); w.escort.rotation.y = time * 2; }
+    }
     for (const w of m.wings) if (w.pivot) w.pivot.rotation.z = w.side * Math.sin(ph * 3) * 0.9;
   } else {
     m.body.position.y = Math.abs(Math.sin(ph)) * 0.08 * (e.def.boss ? 2 : 1);

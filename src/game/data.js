@@ -3,11 +3,7 @@
 
 export const TILE = 2;
 
-export const DIFFICULTIES = {
-  easy:   { label: '쉬움',   hp: 0.72, gold: 220, lives: 25, reward: 1.1 },
-  normal: { label: '보통',   hp: 1.0,  gold: 180, lives: 20, reward: 1.0 },
-  hard:   { label: '어려움', hp: 1.14, gold: 170, lives: 15, reward: 0.92 },
-};
+export const BASE = { hp: 1, gold: 180, lives: 20, reward: 1 };
 
 // Damage kinds: 'phys' is reduced by armor, 'magic' ignores it.
 export const TOWERS = {
@@ -18,12 +14,7 @@ export const TOWERS = {
     kind: 'phys', air: true, ground: true, attack: 'arrow', key: '1',
     levels: [
       { cost: 60,  dmg: 13, range: 7.0, rate: 1.45 },
-      { cost: 70,  dmg: 23, range: 7.6, rate: 1.65 },
     ],
-    branches: {
-      a: { id: 'sniper', name: '저격 석궁', desc: '아주 먼 적까지 닿는 강한 한 발. 갑옷을 꿰뚫어요.', cost: 140, dmg: 132, range: 12.5, rate: 0.72, pierce: true },
-      b: { id: 'gatling', name: '연발 석궁', desc: '화살을 비처럼 쏟아부어요. 무리 지은 약한 적에게 좋아요.', cost: 130, dmg: 23, range: 8.2, rate: 4.4 },
-    },
   },
   cannon: {
     name: '대포탑',
@@ -32,12 +23,7 @@ export const TOWERS = {
     kind: 'phys', air: false, ground: true, attack: 'cannon', key: '2',
     levels: [
       { cost: 90,  dmg: 30, range: 7.2, rate: 0.55, splash: 2.3 },
-      { cost: 100, dmg: 52, range: 7.8, rate: 0.6,  splash: 2.6 },
     ],
-    branches: {
-      a: { id: 'siege', name: '공성포', desc: '먼 곳까지 아주 큰 폭발을 날려요. 느리지만 한 방이 커요.', cost: 190, dmg: 175, range: 10.8, rate: 0.42, splash: 3.8 },
-      b: { id: 'cluster', name: '집속포', desc: '포탄이 터지며 작은 폭탄 네 개를 흩뿌려요.', cost: 180, dmg: 74, range: 8.8, rate: 0.7, splash: 2.4, cluster: 4 },
-    },
   },
   frost: {
     name: '서리탑',
@@ -46,12 +32,7 @@ export const TOWERS = {
     kind: 'magic', air: true, ground: true, attack: 'pulse', key: '3',
     levels: [
       { cost: 80,  dmg: 6,  range: 5.4, rate: 0.85, slow: 0.35, slowTime: 1.6 },
-      { cost: 90,  dmg: 11, range: 6.0, rate: 0.9,  slow: 0.45, slowTime: 1.8 },
     ],
-    branches: {
-      a: { id: 'freeze', name: '빙결탑', desc: '냉기에 맞은 적이 25% 확률로 1.2초 동안 꽁꽁 얼어요 (보스 제외).', cost: 160, dmg: 22, range: 6.8, rate: 0.95, slow: 0.55, slowTime: 2.0, freeze: 0.25 },
-      b: { id: 'blizzard', name: '눈보라탑', desc: '훨씬 넓은 범위에 더 센 냉기를 퍼뜨려요.', cost: 160, dmg: 34, range: 8.6, rate: 1.1, slow: 0.45, slowTime: 1.6 },
-    },
   },
   arcane: {
     name: '비전탑',
@@ -60,24 +41,31 @@ export const TOWERS = {
     kind: 'magic', air: true, ground: true, attack: 'chain', key: '4',
     levels: [
       { cost: 120, dmg: 38,  range: 8.0, rate: 0.8,  chains: 2 },
-      { cost: 130, dmg: 62,  range: 8.4, rate: 0.85, chains: 3 },
     ],
-    branches: {
-      a: { id: 'storm', name: '폭풍탑', desc: '번개가 아홉 번까지 튕겨 적 무리를 휩쓸어요.', cost: 215, dmg: 82, range: 9.6, rate: 1.0, chains: 9 },
-      b: { id: 'focus', name: '집중탑', desc: '한 적만 노리는 광선. 같은 적을 계속 맞히면 피해가 최대 3배까지 커져요.', cost: 215, dmg: 150, range: 9.2, rate: 1.15, chains: 0, ramp: true },
-    },
+  },
+  mortar: {
+    name: '투석탑',
+    short: '아주 먼 사거리, 지상 전용',
+    desc: '섬 반대편까지 바위를 던져요. 느리지만 한 방이 크고, 바로 앞에 온 적은 못 맞혀요.',
+    kind: 'phys', air: false, ground: true, attack: 'lob', key: '5',
+    levels: [
+      { cost: 140, dmg: 66, range: 13, rate: 0.3, splash: 2.5, minRange: 4 },
+    ],
+  },
+  beacon: {
+    name: '등대탑',
+    short: '주변 포탑 강화',
+    desc: '공격하지 않는 대신 주변 포탑의 공격 속도를 올려요. 강화하면 라운드마다 골드도 벌어 줘요.',
+    kind: 'none', air: true, ground: true, attack: 'aura', key: '6',
+    levels: [
+      { cost: 130, dmg: 0, range: 4.6, rate: 1, rateAura: 0.12 },
+    ],
   },
 };
 
-export const TOWER_ORDER = ['arrow', 'cannon', 'frost', 'arcane'];
-export const MAX_LEVEL = 2;
-
-// Stats for a tower level; the top level is one of two branches.
-export function tierStats(type, level, branch = 'a') {
-  const d = TOWERS[type];
-  return level < MAX_LEVEL ? d.levels[level] : d.branches[branch || 'a'];
-}
-export function tierCost(type, level, branch = 'a') { return tierStats(type, level, branch).cost; }
+export const TOWER_ORDER = ['arrow', 'cannon', 'frost', 'arcane', 'mortar', 'beacon'];
+// Towers that join once a stage has been cleared.
+export const TOWER_UNLOCK = { mortar: 3, beacon: 5 };
 export const SELL_RATE = 0.7;
 
 export const TARGET_MODES = [
@@ -88,19 +76,23 @@ export const TARGET_MODES = [
 ];
 
 export const ENEMIES = {
-  goblin: { name: '고블린',   hp: 42,  speed: 2.4, armor: 0,    reward: 6,   lives: 1,  size: 0.9 },
-  wolf:   { name: '그림자 늑대', hp: 34, speed: 4.1, armor: 0,  reward: 7,   lives: 1,  size: 1.0 },
-  golem:  { name: '강철 골렘', hp: 190, speed: 1.35, armor: 0.4, reward: 15, lives: 2,  size: 1.5 },
-  bat:    { name: '박쥐',     hp: 48,  speed: 2.3, armor: 0,    reward: 8,   lives: 1,  size: 0.9, flying: true },
-  ogre:   { name: '약탈자 대장', hp: 900, speed: 1.05, armor: 0.25, reward: 120, lives: 5, size: 2.4, boss: true, slowResist: 0.5 },
-  king:   { name: '그림자 왕', hp: 2400, speed: 0.95, armor: 0.3, reward: 300, lives: 10, size: 3.0, boss: true, slowResist: 0.5, summons: true },
+  goblin: { name: '고블린',   hp: 42,  speed: 2.4, armor: 0,    reward: 6,   lives: 1,  size: 0.9, desc: '떼 지어 몰려오는 가장 흔한 적이에요' },
+  wolf:   { name: '그림자 늑대', hp: 34, speed: 4.1, armor: 0,  reward: 7,   lives: 1,  size: 1.0, desc: '아주 빠르지만 체력이 낮아요' },
+  golem:  { name: '강철 골렘', hp: 190, speed: 1.35, armor: 0.4, reward: 15, lives: 2,  size: 1.5, desc: '두꺼운 갑옷이 피해를 줄여요. 냉기와 번개는 갑옷을 무시해요' },
+  bat:    { name: '박쥐',     hp: 48,  speed: 2.3, armor: 0,    reward: 8,   lives: 1,  size: 0.9, flying: true, desc: '길을 무시하고 하늘로 곧장 날아와요' },
+  ogre:   { name: '약탈자 대장', hp: 900, speed: 1.05, armor: 0.25, reward: 120, lives: 5, size: 2.4, boss: true, slowResist: 0.5, desc: '덩치 큰 첫 보스. 냉기에 절반만 느려져요' },
+  king:   { name: '그림자 왕', hp: 2400, speed: 0.95, armor: 0.3, reward: 300, lives: 10, size: 3.0, boss: true, slowResist: 0.5, summons: true, desc: '그림자 부하를 계속 불러내요' },
   slime:  { name: '슬라임',   hp: 105, speed: 1.9, armor: 0,    reward: 4,   lives: 1,  size: 1.0, split: 'slimelet', desc: '쓰러지면 꼬마 슬라임 둘로 나뉘어요' },
-  slimelet: { name: '꼬마 슬라임', hp: 38, speed: 2.7, armor: 0, reward: 2,  lives: 1,  size: 0.6 },
+  slimelet: { name: '꼬마 슬라임', hp: 38, speed: 2.7, armor: 0, reward: 2,  lives: 1,  size: 0.6, desc: '슬라임에서 갈라져 나온 재빠른 꼬마예요' },
   shaman: { name: '주술사',   hp: 85,  speed: 2.0, armor: 0,    reward: 12,  lives: 1,  size: 1.0, shield: true, desc: '주변 적에게 보호막을 씌워요' },
   healer: { name: '치유사',   hp: 95,  speed: 2.1, armor: 0,    reward: 12,  lives: 1,  size: 1.0, heal: true, desc: '주변 적의 체력을 회복시켜요' },
   saboteur: { name: '방해꾼', hp: 120, speed: 2.6, armor: 0.15, reward: 14,  lives: 1,  size: 1.0, sabotage: true, desc: '가까운 포탑을 잠깐 고장 내요' },
   titan: { name: '바위 거인', hp: 1700, speed: 0.72, armor: 0.45, reward: 260, lives: 10, size: 3.4, boss: true, slowResist: 0.6, stomp: true, desc: '발을 구르면 주변 포탑이 잠깐 멈춰요' },
   overlord: { name: '재앙의 군주', hp: 2600, speed: 0.68, armor: 0.35, reward: 900, lives: 40, size: 3.8, boss: true, slowResist: 0.6, summons: 'elite', overlord: true, desc: '정예 부하를 부르고, 체력이 줄면 분노해서 빨라져요' },
+  charger: { name: '돌격병', hp: 125, speed: 1.75, armor: 0.15, reward: 11, lives: 1, size: 1.05, dash: true, desc: '갑자기 내달려요. 달리는 동안은 느려지지 않아요' },
+  phantom: { name: '그림자 자객', hp: 105, speed: 2.5, armor: 0, reward: 12, lives: 1, size: 0.95, phase: true, desc: '모습을 감추면 조준할 수 없어요. 폭발과 냉기는 그래도 맞아요' },
+  carrier: { name: '수송선', hp: 230, speed: 1.45, armor: 0.2, reward: 16, lives: 2, size: 1.5, flying: true, drop: 3, desc: '하늘을 날아와요. 떨어뜨리면 고블린 셋이 뛰어내려요' },
+  skyfort: { name: '하늘 요새', hp: 1250, speed: 0.72, armor: 0.25, reward: 280, lives: 10, size: 3.4, boss: true, flying: true, slowResist: 0.6, bay: true, desc: '길을 무시하고 날아오며 고블린을 계속 떨어뜨려요. 공중을 맞히는 포탑이 필요해요' },
   golden: { name: '황금 고블린', hp: 150, speed: 3.6, armor: 0.2, reward: 110, lives: 0, size: 1.0, golden: true, desc: '잡으면 큰 골드, 놓쳐도 생명은 줄지 않아요' },
 };
 
@@ -110,6 +102,9 @@ export const ABILITY = {
   heal: { every: 2.2, radius: 3.6, amount: 0.1 },
   sabotage: { every: 5.5, radius: 5.0, time: 3.0 },
   stomp: { every: 7, radius: 5.2, time: 1.6 },
+  bay: { every: 6, count: 2, max: 12 },
+  dash: { every: 4.5, time: 1.2, mul: 2.7 },
+  phase: { every: 4.6, time: 1.7 },
   overlord: { every: 6, radius: 6, amount: 0.3, max: 10 },
 };
 
@@ -133,9 +128,9 @@ export const WAVES = [
 ];
 
 // Endless mode: waves after the last campaign wave are put together from these.
-const ENDLESS_POOL = ['goblin', 'wolf', 'golem', 'bat', 'slime', 'shaman', 'healer', 'saboteur'];
-const POOL_COUNT = { goblin: 22, wolf: 18, golem: 8, bat: 14, slime: 8, shaman: 3, healer: 3, saboteur: 3 };
-const POOL_EVERY = { goblin: 0.4, wolf: 0.4, golem: 1.3, bat: 0.6, slime: 0.9, shaman: 1.8, healer: 1.8, saboteur: 1.8 };
+const ENDLESS_POOL = ['goblin', 'wolf', 'golem', 'bat', 'slime', 'shaman', 'healer', 'saboteur', 'charger', 'phantom', 'carrier'];
+const POOL_COUNT = { charger: 10, phantom: 10, carrier: 5, goblin: 22, wolf: 18, golem: 8, bat: 14, slime: 8, shaman: 3, healer: 3, saboteur: 3 };
+const POOL_EVERY = { charger: 0.9, phantom: 0.8, carrier: 2.2, goblin: 0.4, wolf: 0.4, golem: 1.3, bat: 0.6, slime: 0.9, shaman: 1.8, healer: 1.8, saboteur: 1.8 };
 export function makeWave(index, rand) {
   if (index < WAVES.length) return WAVES[index];
   const n = index - WAVES.length;
@@ -147,7 +142,7 @@ export function makeWave(index, rand) {
     const count = Math.round(POOL_COUNT[type] * (1 + n * 0.06));
     groups.push({ type, count, every: POOL_EVERY[type] * Math.max(0.6, 1 - n * 0.02), delay: k * 3 });
   }
-  if (n % 5 === 4) groups.push({ type: n % 10 === 9 ? 'king' : 'ogre', count: 1 + Math.floor(n / 10), every: 5, delay: 14 });
+  if (n % 5 === 4) groups.push({ type: ['ogre', 'king', 'skyfort', 'titan'][Math.floor(n / 5) % 4], count: 1 + Math.floor(n / 10), every: 5, delay: 14 });
   return groups;
 }
 
@@ -164,6 +159,16 @@ export function hpScale(waveIndex) {
   const w = waveIndex; // 0-based
   return 1 + HP_LIN * w + HP_QUAD * w * w;
 }
+
+// The nightmare version of a stage adds one rule.
+export const RULES = {
+  gale: { name: '순풍', desc: '모든 적이 12% 빨라요' },
+  thin: { name: '옅은 공기', desc: '포탑 사거리가 10% 줄어요' },
+  ward: { name: '수호 문양', desc: '적이 체력 18%만큼의 보호막을 두르고 나와요' },
+  frugal: { name: '메마른 땅', desc: '처치 골드가 15% 줄어요' },
+  horde: { name: '대군', desc: '적의 수가 20% 많아요' },
+  twin: { name: '쌍둥이 재앙', desc: '마지막 보스가 하나 더 나와요' },
+};
 
 export const BETWEEN_WAVES = 18; // seconds before the next wave starts on its own
 export const METEOR = { cooldown: 45, delay: 0.9, radius: 4.6, dmg: 240 };
@@ -220,6 +225,12 @@ export const CARDS = {
   bounty:    { name: '현상금', max: 1, rare: false, desc: '적 처치 골드 +25%.' },
   execute:   { name: '처형', max: 1, rare: true, desc: '포탑 공격을 받은 일반 적의 체력이 12% 아래면 즉시 쓰러져요.' },
   possess:   { name: '숙련된 조종사', max: 1, rare: false, desc: '포탑 탑승 시간 +5초, 재사용 시간 -40%.' },
+  bigRock:   { name: '화강암 덩어리', tower: 'mortar', max: 1, rare: false, desc: '투석탑 피해 +40%.' },
+  bright:    { name: '밝은 불꽃', tower: 'beacon', max: 1, rare: false, desc: '등대탑의 범위 +25%, 공격 속도 효과 +8%p.' },
+  bond:      { hero: true, name: '영웅의 맹세', max: 2, rare: false, desc: '영웅 피해 +35%.' },
+  haste:     { hero: true, name: '끓는 피', max: 1, rare: false, desc: '영웅 스킬 재사용 시간 -30%.' },
+  drummer:   { name: '진격의 북', max: 1, rare: false, desc: '다음 라운드를 일찍 부르면 받는 골드가 두 배가 돼요.' },
+  lastStand: { name: '배수의 진', max: 1, rare: true, desc: '생명이 절반 아래면 모든 포탑 피해 +35%.' },
   thunderMeteor: { name: '천둥 유성', max: 1, rare: true, locked: 'meteor10', desc: '유성 피해 +50%, 맞은 적이 2초 동안 멈춰요.' },
   midas:     { name: '미다스의 손', max: 1, rare: true, locked: 'golden', desc: '처치 골드 +10%, 라운드 보너스 +50%.' },
   ace:       { name: '하늘의 에이스', max: 1, rare: true, locked: 'pilot', desc: '탑승 중 피해가 2.5배에서 3.5배로, 특수기를 두 번 쓸 수 있어요.' },
@@ -243,6 +254,7 @@ export const SPECIALS = {
   cannon: { name: '거대 포탄', desc: '두 배 넓은 범위에 다섯 배 피해' },
   frost: { name: '절대 영도', desc: '탑 주변의 적을 2.5초 동안 얼려요' },
   arcane: { name: '천벌', desc: '하늘에서 번개 여덟 줄기가 떨어져요' },
+  mortar: { name: '바위 비', desc: '조준한 곳에 바위 다섯 개를 연달아 떨어뜨려요' },
 };
 
 // Game modes

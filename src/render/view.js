@@ -4,8 +4,8 @@ import { buildTower, animateTower, buildEnemy, animateEnemy, buildScaffold, buil
 import { TOWERS, TILE } from '../game/data.js';
 import { tileToWorld } from '../game/map.js';
 
-const ENEMY_SCALE = { goblin: 1.25, wolf: 1.3, golem: 1.15, bat: 1.35, ogre: 1.45, king: 1.5, slime: 1.1, slimelet: 1.1, shaman: 1.2, healer: 1.2, saboteur: 1.2, golden: 1.25, titan: 1.3, overlord: 1.35 };
-const DEATH_COLOR = { goblin: '#7fc95a', wolf: '#8a8cff', golem: '#b5aea4', bat: '#a86bff', ogre: '#ff8a5a', king: '#e06bff', slime: '#8fff6a', slimelet: '#8fff6a', shaman: '#7fe9ff', healer: '#8aff9a', saboteur: '#ff8a4a', golden: '#ffd84a', titan: '#ffb35a', overlord: '#ff4a5a' };
+const ENEMY_SCALE = { goblin: 1.25, wolf: 1.3, golem: 1.15, bat: 1.35, ogre: 1.45, king: 1.5, slime: 1.1, slimelet: 1.1, shaman: 1.2, healer: 1.2, saboteur: 1.2, golden: 1.25, titan: 1.3, overlord: 1.35, charger: 1.2, phantom: 1.2, carrier: 1, skyfort: 1 };
+const DEATH_COLOR = { goblin: '#7fc95a', wolf: '#8a8cff', golem: '#b5aea4', bat: '#a86bff', ogre: '#ff8a5a', king: '#e06bff', slime: '#8fff6a', slimelet: '#8fff6a', shaman: '#7fe9ff', healer: '#8aff9a', saboteur: '#ff8a4a', golden: '#ffd84a', titan: '#ffb35a', overlord: '#ff4a5a', charger: '#ff7a5a', phantom: '#a68aff', carrier: '#ffb27a', skyfort: '#d28aff' };
 const TRAIT_COLOR = { armored: '#c9d3e6', swift: '#7affc8', regen: '#7aff8a', giant: '#ff9a5a' };
 const SYN_COLOR = { shatter: '#9fe2ff', iceArrow: '#bff4ff', volley: '#ffd76a', resonance: '#e9a6ff' };
 
@@ -16,20 +16,34 @@ export function createView(ctx, island, fx, audio) {
   let game = null;
   const opts = { numbers: true };
 
-  // ---- HP bars ----
+  // ---- HP bars: every bar on screen is drawn with two instanced meshes ----
+  const BARS = 400;
   const barGeo = new THREE.PlaneGeometry(1, 0.13);
-  const barBg = new THREE.MeshBasicMaterial({ color: '#1d1626', transparent: true, opacity: 0.75, depthWrite: false });
-  function makeBar(boss) {
-    const g = new THREE.Group();
-    const bg = new THREE.Mesh(barGeo, barBg);
-    const fg = new THREE.Mesh(barGeo, new THREE.MeshBasicMaterial({ color: boss ? '#ff4f8b' : '#6cff7a', depthWrite: false, transparent: true }));
-    fg.position.z = 0.001;
-    bg.scale.x = boss ? 2.4 : 1.1; bg.scale.y = boss ? 1.6 : 1;
-    fg.userData.w = bg.scale.x - 0.08;
-    fg.scale.y = boss ? 1.1 : 0.6;
-    g.add(bg, fg);
-    bg.renderOrder = 10; fg.renderOrder = 11;
-    return { g, fg };
+  const barMesh = (opacity, order) => {
+    const m = new THREE.InstancedMesh(barGeo, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity, depthWrite: false, toneMapped: false }), BARS);
+    m.frustumCulled = false; m.renderOrder = order; m.count = 0;
+    m.setColorAt(0, new THREE.Color());
+    scene.add(m);
+    return m;
+  };
+  const barBg = barMesh(0.75, 10), barFg = barMesh(1, 11);
+  const bm = new THREE.Matrix4(), bp = new THREE.Vector3(), bs = new THREE.Vector3(), bRight = new THREE.Vector3(), bc = new THREE.Color();
+  let barN = 0;
+  function drawBar(e, y) {
+    if (barN >= BARS) return;
+    const boss = e.def.boss;
+    const w = boss ? 2.4 : 1.1, k = Math.max(0, e.hp / e.maxHp);
+    bp.set(e.pos.x, y, e.pos.z);
+    barBg.setMatrixAt(barN, bm.compose(bp, camera.quaternion, bs.set(w, boss ? 1.6 : 1, 1)));
+    barBg.setColorAt(barN, bc.set('#1d1626'));
+    bp.addScaledVector(bRight, -((w - 0.08) * (1 - k)) / 2);
+    barFg.setMatrixAt(barN, bm.compose(bp, camera.quaternion, bs.set((w - 0.08) * k, boss ? 1.1 : 0.6, 1)));
+    barFg.setColorAt(barN, bc.set(boss ? '#ff4f8b' : e.elite ? '#ffcc33' : k > 0.5 ? '#6cff7a' : k > 0.25 ? '#ffd34a' : '#ff5a4a'));
+    barN++;
+  }
+  function flushBars() {
+    for (const m of [barBg, barFg]) { m.count = barN; m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
+    barN = 0;
   }
 
   // ---- Route preview: glowing dots flowing from the portal to the crystal ----
@@ -177,10 +191,18 @@ export function createView(ctx, island, fx, audio) {
   // ---- Synergy links between neighbouring towers ----
   const links = new THREE.Group();
   scene.add(links);
+  const litGeo = new THREE.RingGeometry(0.98, 1.06, 28).rotateX(-Math.PI / 2);
   const linkGeo = new THREE.BoxGeometry(1, 0.06, 0.16);
   function rebuildLinks() {
     while (links.children.length) { const m = links.children.pop(); m.material.dispose(); }
     if (!game) return;
+    // Towers standing in a beacon's light get a soft golden ring.
+    for (const t of game.towers) {
+      if (t.type === 'beacon' || !game.beacons.length || !game.stats(t).lit) continue;
+      const m = new THREE.Mesh(litGeo, new THREE.MeshBasicMaterial({ color: '#ffd76a', transparent: true, opacity: 0.55, depthWrite: false }));
+      m.position.set(t.x, 0.11, t.z);
+      links.add(m);
+    }
     const seen = new Set();
     for (const t of game.towers) {
       for (const u of game.towers) {
@@ -272,9 +294,7 @@ export function createView(ctx, island, fx, audio) {
   // ---- Enemies ----
   function addEnemy(e) {
     const m = buildEnemy(e.type);
-    const bar = makeBar(e.def.boss);
     scene.add(m.group);
-    scene.add(bar.g);
     m.group.position.set(e.pos.x, e.pos.y, e.pos.z);
     m.group.rotation.y = Math.atan2(e.dir.x, e.dir.z);
     let scale = ENEMY_SCALE[e.type];
@@ -297,9 +317,8 @@ export function createView(ctx, island, fx, audio) {
       ring.position.y = 0.07;
       m.group.add(ring);
       m.wings.push({ aura: ring });
-      bar.fg.material.color.set('#ffcc33');
     }
-    const o = { m, bar, spawnT: 0, scale, lastHp: e.hp, acc: 0, accT: 0 };
+    const o = { m, spawnT: 0, scale, lastHp: e.hp, acc: 0, accT: 0 };
     enemies.set(e.id, o);
     return o;
   }
@@ -320,8 +339,6 @@ export function createView(ctx, island, fx, audio) {
     if (!o) return;
     if (o.bubble) { scene.remove(o.bubble); o.bubble.material.dispose(); }
     scene.remove(o.m.group);
-    scene.remove(o.bar.g);
-    o.bar.fg.material.dispose();
     for (const mt of o.m.mats) mt.dispose();
     enemies.delete(e.id);
   }
@@ -332,8 +349,6 @@ export function createView(ctx, island, fx, audio) {
     const o = enemies.get(e.id);
     if (!o || !o.m.actions || !o.m.actions.die) return false;
     if (o.bubble) { scene.remove(o.bubble); o.bubble.material.dispose(); }
-    scene.remove(o.bar.g);
-    o.bar.fg.material.dispose();
     enemies.delete(e.id);
     const die = o.m.actions.die;
     o.m.actions.walk.fadeOut(0.1);
@@ -422,6 +437,11 @@ export function createView(ctx, island, fx, audio) {
   function zoneFx(dt) {
     if (!game || dt <= 0) return;
     for (const z of game.zones) {
+      if (z.type === 'rubble') {
+        const a = Math.random() * 6.283, r = Math.random() * z.r;
+        if (Math.random() < 0.4) fx.softP.spawn({ x: z.x + Math.cos(a) * r, y: 0.2, z: z.z + Math.sin(a) * r, vy: 0.5, ...fx.C('#a89880'), a: 0.6, size: 0.6, life: 0.7, grow: 1.4 });
+        continue;
+      }
       const n = z.type === 'rain' ? 4 : 3;
       for (let i = 0; i < n; i++) {
         const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * z.r;
@@ -474,6 +494,19 @@ export function createView(ctx, island, fx, audio) {
         audio.play('boom');
         break;
       }
+      case 'dash': {
+        const p = ev.enemy.pos;
+        fx.burst(fx.softP, { x: p.x, y: 0.3, z: p.z }, 14, { color: fx.C('#d8c3a0'), speed: 3.5, size: 0.6, life: 0.6, up: 0.4, grow: 1.6, alpha: 0.7 });
+        fx.ring({ x: p.x, z: p.z }, 1.6, '#ff7a5a', 0.35);
+        break;
+      }
+      case 'phase': fx.burst(fx.softP, { x: ev.enemy.pos.x, y: 0.8, z: ev.enemy.pos.z }, 10, { color: fx.C('#7a62c8'), speed: 1.6, size: 0.7, life: 0.7, up: 0.6, grow: 1.6, alpha: 0.6 }); break;
+      case 'drop': {
+        const p = ev.enemy.pos;
+        fx.beam({ x: p.x, y: p.y, z: p.z }, { x: ev.at.x, y: 0.2, z: ev.at.z }, 1.2, [2.0, 1.3, 0.8], 0.45);
+        fx.ring({ x: ev.at.x, z: ev.at.z }, 1.8, '#ffb27a', 0.5);
+        break;
+      }
       case 'enrage': {
         const p = ev.enemy.pos;
         fx.ring({ x: p.x, z: p.z }, 6, '#ff3a4a', 0.9);
@@ -484,7 +517,13 @@ export function createView(ctx, island, fx, audio) {
         break;
       }
       case 'build': {
-        addTower(ev.tower);
+        const nt = addTower(ev.tower);
+        rebuildLinks();
+        if (ev.quiet) {
+          // Restored from a save: already standing.
+          nt.build = 0.999;
+          break;
+        }
         fx.burst(fx.softP, { x: ev.tower.x, y: 0.2, z: ev.tower.z }, 18, { color: fx.C('#d8c3a0'), speed: 3, size: 0.6, life: 0.7, up: 0.4, grow: 1.5, alpha: 0.7 });
         fx.ring({ x: ev.tower.x, z: ev.tower.z }, 1.8, '#fff2c4', 0.45);
         rebuildLinks();
@@ -493,6 +532,7 @@ export function createView(ctx, island, fx, audio) {
       }
       case 'upgrade': {
         if (ev.reshaped) rebuildTower(ev.tower);
+        if (ev.tower.type === 'beacon') rebuildLinks();
         const p = { x: ev.tower.x, y: 1, z: ev.tower.z };
         const ult = ev.tier >= 4;
         fx.burst(fx.glowP, p, ult ? 90 : 30, { color: fx.C('#ffd76a', ult ? 3 : 2), color2: fx.C('#fff6c8', 2), speed: ult ? 6 : 3, size: ult ? 0.4 : 0.3, life: ult ? 1.3 : 0.9, up: 1.5, upBias: 0.4, spread: 0.6 });
@@ -552,6 +592,15 @@ export function createView(ctx, island, fx, audio) {
           fx.burst(fx.glowP, p, 10, { color: fx.C('#ff8a2a', 2.5), color2: fx.C('#ffd25a', 2.5), speed: 4, size: 0.35, life: 0.35, up: 1, gravity: 4 });
           fx.ring(p, ev.radius, '#ffb062', 0.3);
           audio.play('pop');
+          break;
+        }
+        if (ev.rock) {
+          // Boulders throw up dirt instead of fire.
+          fx.burst(fx.softP, p, 18, { color: fx.C('#b09a7c'), speed: 4.5, size: 1.0, life: 1.0, up: 0.8, grow: 2, alpha: 0.75 });
+          fx.burst(fx.softP, p, 14, { color: fx.C('#6e5a46'), speed: 7, size: 0.24, life: 0.9, up: 1.6, gravity: 14, drag: 0.5 });
+          fx.ring(p, ev.radius, '#ffe2b0', 0.4);
+          addShake(0.14);
+          audio.play('boom');
           break;
         }
         if (ev.big) { addShake(0.6); fx.ring(p, ev.radius * 1.2, '#ffffff', 0.5); fx.burst(fx.glowP, p, 50, { color: fx.C('#ff6a1a', 3), speed: 10, size: 0.7, life: 0.6, up: 1, gravity: 5 }); }
@@ -630,7 +679,7 @@ export function createView(ctx, island, fx, audio) {
         audio.play('meteor');
         break;
       }
-      case 'manualShot': addShake(ev.tower.type === 'cannon' ? 0.25 : 0.08); break;
+      case 'manualShot': addShake(ev.tower.type === 'cannon' || ev.tower.type === 'mortar' ? 0.25 : 0.08); break;
       case 'beam': {
         const mp = muzzleWorld(ev.tower);
         const e = ev.target;
@@ -695,7 +744,13 @@ export function createView(ctx, island, fx, audio) {
       case 'unjam': fx.burst(fx.glowP, { x: ev.tower.x, y: 2, z: ev.tower.z }, 8, { color: fx.C('#9fe2ff', 1.8), speed: 2, size: 0.25, life: 0.4, up: 1 }); break;
       case 'tooFar': case 'miss': audio.play('error'); break;
       case 'waveStart': audio.play(ev.boss ? 'bossWave' : 'wave'); break;
-      case 'waveClear': audio.play('clear'); break;
+      case 'waveClear':
+        audio.play('clear');
+        for (const b of game.beacons) {
+          const inc = game.stats(b).income;
+          if (inc) fx.floatText({ x: b.x, y: 3.6, z: b.z }, `+${inc}`, 'gold');
+        }
+        break;
       default: break;
     }
   }
@@ -738,6 +793,7 @@ export function createView(ctx, island, fx, audio) {
       }
     }
 
+    bRight.setFromMatrixColumn(camera.matrixWorld, 0);
     for (const e of game.enemies) {
       const o = enemies.get(e.id);
       if (!o) continue;
@@ -761,16 +817,7 @@ export function createView(ctx, island, fx, audio) {
         o.acc = 0;
         o.accT = 0.35;
       }
-      const showBar = e.hp < e.maxHp || e.def.boss;
-      o.bar.g.visible = showBar;
-      if (showBar) {
-        o.bar.g.position.set(e.pos.x, e.pos.y + o.m.height * o.scale + 0.35, e.pos.z);
-        o.bar.g.quaternion.copy(camera.quaternion);
-        const k = Math.max(0, e.hp / e.maxHp);
-        o.bar.fg.scale.x = o.bar.fg.userData.w * k;
-        o.bar.fg.position.x = -(o.bar.fg.userData.w * (1 - k)) / 2;
-        if (!e.def.boss && !e.elite) o.bar.fg.material.color.set(k > 0.5 ? '#6cff7a' : k > 0.25 ? '#ffd34a' : '#ff5a4a');
-      }
+      if ((e.hp < e.maxHp || e.def.boss) && !(e.phaseT > 0)) drawBar(e, e.pos.y + o.m.height * o.scale + 0.35);
       if (dt > 0 && e.burn && Math.random() < 0.6) {
         fx.glowP.spawn({ x: e.pos.x + fx.rand(0.3), y: e.pos.y + 0.6 + Math.random() * 0.6, z: e.pos.z + fx.rand(0.3), vy: 1.5, ...fx.C(Math.random() < 0.5 ? '#ff7a2a' : '#ffc14a', 2), size: 0.3, life: 0.4 });
       }
@@ -778,6 +825,8 @@ export function createView(ctx, island, fx, audio) {
         fx.glowP.spawn({ x: e.pos.x + fx.rand(0.4), y: e.pos.y + 0.3 + Math.random(), z: e.pos.z + fx.rand(0.4), vy: -0.3, ...fx.C('#cff6ff', 1.4), size: 0.16, life: 0.6 });
       }
     }
+
+    flushBars();
 
     const H = game.hero;
     if (H && H.placed) {
@@ -818,6 +867,7 @@ export function createView(ctx, island, fx, audio) {
     rebuildLinks();
     routePts = [];
     dots.count = 0;
+    flushBars();
     island.syncBoard(g ? g.board : board, 0);
     if (g) rebuildRoute(g.board);
   }

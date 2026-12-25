@@ -122,32 +122,45 @@ export function createAudio() {
     try { SOUNDS[name]?.(); } catch { /* ignore audio errors */ }
   }
 
-  // Simple pentatonic music: soft pad chords with a plucked melody.
-  function startMusic() {
-    if (musicTimer) return;
-    const chords = [[220, 277, 330], [196, 247, 294], [175, 220, 262], [196, 247, 330]];
-    const scale = [440, 494, 554, 659, 740, 880, 988];
-    let bar = 0;
-    const barLen = 3.2;
-    const tick = () => {
-      if (!ctx) return;
-      const chord = chords[bar % chords.length];
-      chord.forEach((f) => tone({ type: 'sine', f, t: barLen + 0.6, v: 0.05, at: 0.9, bus: musicBus }));
-      tone({ type: 'triangle', f: chord[0] / 2, t: barLen, v: 0.06, at: 0.3, bus: musicBus });
+  // Generated music. Each mood has its own chords, scale and pace; the boss mood adds drums and bass.
+  const MOODS = {
+    menu: { chords: [[220, 277, 330], [196, 247, 294], [175, 220, 262], [196, 247, 330]], scale: [440, 494, 554, 659, 740, 880, 988], bar: 3.6, pluck: 0.45, v: 0.032 },
+    grass: { chords: [[220, 277, 330], [247, 294, 370], [196, 247, 294], [220, 277, 330]], scale: [440, 494, 554, 659, 740, 880, 988], bar: 2.8, pluck: 0.6, v: 0.034, beat: 0.5 },
+    autumn: { chords: [[220, 262, 330], [175, 220, 262], [196, 247, 294], [165, 196, 247]], scale: [440, 523, 587, 659, 784, 880], bar: 2.8, pluck: 0.55, v: 0.034, beat: 0.5 },
+    snow: { chords: [[185, 220, 277], [147, 185, 220], [165, 208, 247], [139, 165, 208]], scale: [554, 659, 740, 831, 988, 1109, 1319], bar: 3.2, pluck: 0.5, v: 0.028, wave: 'sine' },
+    boss: { chords: [[147, 175, 220], [139, 165, 208], [131, 156, 196], [139, 175, 208]], scale: [294, 349, 392, 440, 466, 587], bar: 1.9, pluck: 0.5, v: 0.03, wave: 'sawtooth', beat: 1 },
+  };
+  let mood = 'menu', baseMood = 'menu', bar = 0;
+  function musicBar() {
+    musicTimer = null;
+    if (!ctx) return;
+    const M = MOODS[mood];
+    if (!document.hidden && settings.music) {
+      const chord = M.chords[bar % M.chords.length];
+      chord.forEach((f) => tone({ type: 'sine', f, t: M.bar + 0.6, v: 0.045, at: Math.min(0.9, M.bar / 3), bus: musicBus }));
+      tone({ type: 'triangle', f: chord[0] / 2, t: M.bar, v: 0.06, at: 0.2, bus: musicBus });
+      let step = Math.floor(Math.random() * M.scale.length);
       for (let i = 0; i < 8; i++) {
-        if (Math.random() < 0.55) {
-          const f = scale[Math.floor(Math.random() * scale.length)];
-          tone({ type: 'triangle', f, t: 0.7, v: 0.035, delay: i * (barLen / 8), bus: musicBus });
-        }
+        // The melody walks up and down the scale instead of jumping around.
+        step = Math.max(0, Math.min(M.scale.length - 1, step + Math.floor(Math.random() * 5) - 2));
+        const at = i * (M.bar / 8);
+        if (Math.random() < M.pluck) tone({ type: M.wave || 'triangle', f: M.scale[step], t: 0.6, v: M.v, delay: at, bus: musicBus, filter: M.wave === 'sawtooth' ? { f: 1400 } : undefined });
+        if (M.beat && i % 2 === 0) tone({ type: 'sine', f: i % 4 === 0 ? 95 : 70, f2: 38, t: 0.18, v: 0.1 * M.beat, delay: at, bus: musicBus });
+        if (M.beat === 1 && i % 2) tone({ type: 'sawtooth', f: chord[0] / 2, t: 0.16, v: 0.05, delay: at, bus: musicBus, filter: { f: 500 } });
       }
       bar++;
-    };
-    tick();
-    musicTimer = setInterval(tick, barLen * 1000);
+    }
+    musicTimer = setTimeout(musicBar, M.bar * 1000);
+  }
+  function startMusic() { if (!musicTimer) musicBar(); }
+  // null goes back to the island's own music after a boss.
+  function setMood(m) {
+    if (m && m !== 'boss') baseMood = MOODS[m] ? m : 'grass';
+    mood = m === 'boss' ? 'boss' : baseMood;
   }
 
   return {
-    init, play, settings,
+    init, play, settings, setMood,
     toggle(key) { settings[key] = !settings[key]; apply(); return settings[key]; },
     setVolume(key, v) { settings[key] = v; if (v > 0) settings[key === 'sfxVol' ? 'sfx' : 'music'] = true; apply(); },
   };

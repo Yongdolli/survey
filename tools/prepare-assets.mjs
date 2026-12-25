@@ -23,12 +23,18 @@ const TD = [
   'weapon-ballista', 'weapon-cannon', 'weapon-ammo-arrow', 'weapon-ammo-cannonball',
   'detail-tree', 'detail-tree-large', 'detail-rocks', 'detail-crystal',
   'wood-structure', 'wood-structure-high',
+  // Catapult and beacon towers
+  'weapon-catapult', 'weapon-ammo-boulder',
+  'tower-square-bottom-b', 'tower-square-middle-b', 'tower-square-top-b',
+  'tower-round-bottom-c', 'tower-round-middle-c', 'tower-round-top-c', 'tower-round-roof-c',
+  // Flying enemies and scenery
+  'enemy-ufo-a', 'enemy-ufo-c', 'enemy-ufo-d', 'detail-rocks-large', 'detail-crystal-large',
   // Snow region
   'snow-tile', 'snow-tile-dirt', 'snow-detail-tree', 'snow-detail-tree-large', 'snow-detail-rocks', 'snow-detail-crystal',
 ];
 const CHARS = [
   'character-zombie', 'character-robot', 'character-raider', 'character-knight',
-  'character-alien', 'character-worker', 'character-female-c',
+  'character-alien', 'character-worker', 'character-female-c', 'character-male-b', 'character-male-d',
   // Heroes and their gear
   'character-female-b', 'character-soldier', 'character-female-e', 'character-female-a',
   'character-male-g', 'character-female-f', 'character-male-e',

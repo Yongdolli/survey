@@ -63,6 +63,34 @@ export const UPGRADES = {
       { name: '태양 광선', cost: 1350, desc: '광선 피해 2배, 최대 4.5배까지 쌓여요', fx: (s) => { s.ramp = 10; s.dmg *= 2; } },
     ] },
   },
+  mortar: {
+    a: { name: '거암', tiers: [
+      { name: '긴 지렛대', cost: 70, desc: '사거리 +3', fx: (s) => { s.range += 3; } },
+      { name: '무거운 바위', cost: 150, desc: '피해 1.5배, 폭발 범위 +0.4', fx: (s) => { s.dmg *= 1.5; s.splash += 0.4; } },
+      { name: '산사태', cost: 380, desc: '피해 2배. 떨어진 자리에 돌무더기가 남아 4초 동안 적을 45% 늦춰요', fx: (s) => { s.dmg *= 2; s.splash += 0.8; s.rubble = 4; } },
+      { name: '하늘 무너짐', cost: 1400, desc: '피해 2.6배, 맞은 적이 1초 기절, 돌무더기가 6초', fx: (s) => { s.dmg *= 2.6; s.splash += 0.8; s.stun = 1; s.rubble = 6; } },
+    ] },
+    b: { name: '화염', tiers: [
+      { name: '기름칠한 축', cost: 70, desc: '공격 속도 +25%', fx: (s) => { s.rate *= 1.25; } },
+      { name: '불 항아리', cost: 160, desc: '떨어진 자리가 3초 동안 불타요', fx: (s) => { s.lava = 0.3; s.lavaT = 3; } },
+      { name: '용암탄', cost: 390, desc: '불길이 두 배 뜨거워지고 5초 동안 타요', fx: (s) => { s.lava = 0.6; s.lavaT = 5; s.dmg *= 1.35; s.rate *= 1.2; } },
+      { name: '화산 폭발', cost: 1450, desc: '불덩이 넷을 흩뿌리고 불길이 훨씬 뜨거워져요', fx: (s) => { s.lava = 0.9; s.dmg *= 1.8; s.rate *= 1.2; s.cluster = 4; s.splash += 0.5; } },
+    ] },
+  },
+  beacon: {
+    a: { name: '격려', tiers: [
+      { name: '높은 등불', cost: 60, desc: '범위 +1', fx: (s) => { s.range += 1; } },
+      { name: '용기의 빛', cost: 130, desc: '주변 포탑 피해 +10%', fx: (s) => { s.dmgAura = 0.1; } },
+      { name: '전쟁의 횃불', cost: 360, desc: '주변 포탑 공격 속도 +22%, 피해 +20%', fx: (s) => { s.rateAura = 0.22; s.dmgAura = 0.2; s.range += 0.6; } },
+      { name: '하늘의 불꽃', cost: 1300, desc: '공격 속도 +35%, 피해 +35%. 주변 포탑이 고장 나지 않아요', fx: (s) => { s.rateAura = 0.35; s.dmgAura = 0.35; s.ward = true; s.range += 0.8; } },
+    ] },
+    b: { name: '번영', tiers: [
+      { name: '헌금함', cost: 80, desc: '라운드를 막을 때마다 골드 +18', fx: (s) => { s.income = 18; } },
+      { name: '시장 거리', cost: 150, desc: '라운드마다 골드 +40', fx: (s) => { s.income = 40; } },
+      { name: '황금 등대', cost: 420, desc: '라운드마다 +95, 범위 안에서 쓰러진 적의 골드 +20%', fx: (s) => { s.income = 95; s.goldAura = 0.2; } },
+      { name: '하늘 금고', cost: 1250, desc: '라운드마다 +260, 범위 안 처치 골드 +45%', fx: (s) => { s.income = 260; s.goldAura = 0.45; s.range += 1; } },
+    ] },
+  },
 };
 
 // Base stats, then every tier bought so far.

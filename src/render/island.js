@@ -29,21 +29,6 @@ function jitter(geo, amount, seed) {
   return geo;
 }
 
-export function makeTreeGeometry(kind) {
-  const parts = [];
-  if (kind === 'pine') {
-    parts.push(colored(new THREE.CylinderGeometry(0.12, 0.18, 0.9, 6).translate(0, 0.45, 0), '#6b4426'));
-    parts.push(colored(new THREE.ConeGeometry(0.95, 1.4, 7).translate(0, 1.3, 0), '#2f7d4a'));
-    parts.push(colored(new THREE.ConeGeometry(0.72, 1.15, 7).translate(0, 1.95, 0), '#3a9257'));
-    parts.push(colored(new THREE.ConeGeometry(0.45, 0.9, 7).translate(0, 2.55, 0), '#48a764'));
-  } else {
-    parts.push(colored(new THREE.CylinderGeometry(0.13, 0.2, 1.0, 6).translate(0, 0.5, 0), '#7a4c2a'));
-    parts.push(colored(jitter(new THREE.IcosahedronGeometry(0.95, 0), 0.25, 3).translate(0, 1.55, 0), '#4f9e3f'));
-    parts.push(colored(jitter(new THREE.IcosahedronGeometry(0.62, 0), 0.2, 5).translate(0.35, 2.2, 0.15), '#68b84b'));
-  }
-  return mergeGeometries(parts);
-}
-
 // Rocky underside chunk with a brown-to-slate gradient.
 function makeRockGeometry(seed, height) {
   const g = jitter(new THREE.ConeGeometry(1.45, height, 6, 3).rotateX(Math.PI).translate(0, -height / 2 - 0.55, 0), 0.45, seed).toNonIndexed();
@@ -80,7 +65,7 @@ export function buildIsland(scene) {
   grass.receiveShadow = true;
   const pathGeo = tileGeo('tile-dirt');
   GEO.grass.path = pathGeo;
-  const path = new THREE.InstancedMesh(pathGeo, mats.td, CAP);
+  const path = new THREE.InstancedMesh(pathGeo, mats.road, CAP);
   path.receiveShadow = true;
   const dirtGeo = new THREE.BoxGeometry(TILE * 0.995, 0.45, TILE * 0.995).translate(0, -0.5, 0);
   const dirt = new THREE.InstancedMesh(dirtGeo, new THREE.MeshStandardMaterial({ color: '#b87448', roughness: 1, flatShading: true }), CAP);
@@ -92,12 +77,6 @@ export function buildIsland(scene) {
   // Feature dressing
   const swampGeo = new THREE.CircleGeometry(0.75, 10).rotateX(-Math.PI / 2);
   const swamp = new THREE.InstancedMesh(swampGeo, new THREE.MeshStandardMaterial({ color: '#4f6f3a', roughness: 0.15, metalness: 0.1, emissive: '#1b2a12', emissiveIntensity: 0.6 }), CAP * 2);
-  const veinGeo = mergeGeometries([
-    new THREE.OctahedronGeometry(0.28, 0).scale(1, 2.2, 1).translate(0, 0.45, 0),
-    new THREE.OctahedronGeometry(0.2, 0).scale(1, 2, 1).rotateZ(0.5).translate(0.3, 0.3, 0.1),
-    new THREE.OctahedronGeometry(0.18, 0).scale(1, 2, 1).rotateZ(-0.6).translate(-0.28, 0.28, -0.15),
-  ]);
-  void veinGeo;
   const vein = new THREE.InstancedMesh(geometry('detail-crystal'), mats.vein, CAP * 3);
   const windGeo = new THREE.TorusGeometry(0.6, 0.05, 4, 20, Math.PI * 1.3).rotateX(-Math.PI / 2);
   const wind = new THREE.InstancedMesh(windGeo, new THREE.MeshBasicMaterial({ color: '#e8fbff', transparent: true, opacity: 0.8, depthWrite: false }), CAP * 2);
@@ -152,8 +131,7 @@ export function buildIsland(scene) {
       col.set(f === 'swamp' ? '#b9c99a' : f === 'wind' ? '#e4fbff' : f === 'vein' ? '#efe2ff' : (c + r) % 2 ? '#ffffff' : theme === 'snow' ? '#eef3ff' : '#eef6ea');
       if (road) {
         path.setMatrixAt(counts.path, m4);
-        // The kit's dirt reads pink under the warm light; pull it toward sandy brown.
-        path.setColorAt(counts.path++, col.set(theme === 'snow' ? ((c + r) % 2 ? '#f6ecdf' : '#ecdcc8') : (c + r) % 2 ? '#f4dcae' : '#ead0a0'));
+        path.setColorAt(counts.path++, col.set(theme === 'snow' ? ((c + r) % 2 ? '#dfe4ee' : '#d3d9e6') : (c + r) % 2 ? '#fff4dc' : '#f3e4c4'));
       } else {
         grass.setMatrixAt(counts.grass, m4);
         grass.setColorAt(counts.grass++, col);
@@ -263,53 +241,89 @@ export function buildIsland(scene) {
     }
   }
 
-  // ----- Clouds -----
-  const cloudGeo = mergeGeometries([
-    new THREE.IcosahedronGeometry(2.2, 1),
-    new THREE.IcosahedronGeometry(1.7, 1).translate(2.2, -0.3, 0.4),
-    new THREE.IcosahedronGeometry(1.5, 1).translate(-2.1, -0.4, -0.2),
-    new THREE.IcosahedronGeometry(1.2, 1).translate(0.6, 0.9, -1.0),
-  ]);
-  cloudGeo.scale(1, 0.62, 1);
-  const cloudMat = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#fff1e6', emissiveIntensity: 0.18, flatShading: true, roughness: 1 });
+  // ----- Clouds: smooth puffs shaded by height, so they stay soft from every side -----
+  const puff = (r, x, y, z) => new THREE.IcosahedronGeometry(r, 3).translate(x, y, z);
+  const cloudGeos = [
+    mergeGeometries([puff(2.2, 0, 0.3, 0), puff(1.7, 2.3, -0.2, 0.4), puff(1.5, -2.2, -0.3, -0.2), puff(1.2, 0.8, 1.3, -0.7), puff(1.1, 3.8, -0.6, 0), puff(0.9, -3.6, -0.7, 0.3)]),
+    mergeGeometries([puff(1.9, 0, 0, 0), puff(1.4, 1.9, -0.1, -0.5), puff(1.6, -1.7, 0.3, 0.4), puff(1.0, -3.1, -0.4, 0)]),
+  ];
+  cloudGeos.forEach((g) => g.scale(1, 0.66, 1));
+  const cloudMat = new THREE.ShaderMaterial({
+    uniforms: { lit: { value: new THREE.Color('#ffffff') }, shade: { value: new THREE.Color('#b9d3f2') }, haze: { value: new THREE.Color('#cfe5f7') }, sunDir: { value: new THREE.Vector3(0.5, 0.75, 0.4).normalize() } },
+    vertexShader: `varying vec3 vN; varying float vD;
+      void main(){
+        mat4 m = modelMatrix * instanceMatrix;
+        vN = normalize(mat3(m) * normal);
+        vec4 mv = viewMatrix * m * vec4(position, 1.0);
+        vD = -mv.z;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `uniform vec3 lit; uniform vec3 shade; uniform vec3 haze; uniform vec3 sunDir; varying vec3 vN; varying float vD;
+      void main(){
+        float k = smoothstep(-0.55, 0.75, dot(normalize(vN), sunDir));
+        vec3 col = mix(shade, lit, k);
+        gl_FragColor = vec4(mix(col, haze, smoothstep(45.0, 170.0, vD) * 0.85), 1.0);
+      }`,
+  });
   const clouds = new THREE.Group();
   const cr = rng(31);
-  for (let i = 0; i < 26; i++) {
-    const m = new THREE.Mesh(cloudGeo, cloudMat);
-    const th = cr() * Math.PI * 2;
-    const rad = 48 + cr() * 70;
-    m.position.set(Math.cos(th) * rad, i < 10 ? -18 - cr() * 10 : -14 + cr() * 14, Math.sin(th) * rad);
-    m.scale.setScalar(1.2 + cr() * 2.4);
-    m.rotation.y = cr() * 6;
+  const cloudList = [[], []];
+  const placeCloud = (x, y, z, k, flat = 1) => {
+    const o = new THREE.Object3D();
+    o.position.set(x, y, z);
+    o.scale.set(k, k * flat, k);
+    o.rotation.y = cr() * 6;
+    o.updateMatrix();
+    cloudList[cr() < 0.5 ? 0 : 1].push(o.matrix.clone());
+  };
+  // A ring of drifting clouds, and a broken sea of them far below.
+  for (let i = 0; i < 20; i++) { const th = cr() * 6.283, rad = 58 + cr() * 60; placeCloud(Math.cos(th) * rad, -16 + cr() * 14, Math.sin(th) * rad, 1.4 + cr() * 1.8); }
+  for (let i = 0; i < 46; i++) { const th = i * 2.4, rad = 10 + Math.sqrt(i / 46) * 110; placeCloud(Math.cos(th) * rad, -32 - cr() * 8, Math.sin(th) * rad, 2.6 + cr() * 2.6, 0.7); }
+  cloudList.forEach((list, k) => {
+    const m = new THREE.InstancedMesh(cloudGeos[k], cloudMat, list.length);
+    list.forEach((mx, i) => m.setMatrixAt(i, mx));
+    m.frustumCulled = false;
     clouds.add(m);
-  }
-  for (let i = 0; i < 18; i++) {
-    const m = new THREE.Mesh(cloudGeo, cloudMat);
-    const th = (i / 18) * Math.PI * 2 + cr();
-    const rad = 8 + cr() * 26;
-    m.position.set(Math.cos(th) * rad, -24 - cr() * 6, Math.sin(th) * rad);
-    m.scale.set(3 + cr() * 2, 1.5 + cr(), 3 + cr() * 2);
-    clouds.add(m);
-  }
+  });
   scene.add(clouds);
 
-  // ----- Distant islets -----
+  // ----- Distant islets built from the same tiles, trees and rocks as the main island -----
   const islets = [];
-  const ir = rng(41);
-  for (const [x, y, z] of [[-42, 4, -28], [40, -2, -24], [36, 6, 32], [-46, -5, 26], [6, 10, -54]]) {
+  const ISLETS = [[-46, 2, -34, 2], [44, -5, -30, 3], [48, 3, 26, 2], [-50, -7, 24, 3], [4, 5, -56, 3], [70, -10, -4, 2], [-74, -4, -6, 2]];
+  ISLETS.forEach(([x, y, z], i) => {
     const g = new THREE.Group();
-    const s2 = 4 + ir() * 3;
-    const t = new THREE.Mesh(new THREE.CylinderGeometry(s2, s2 * 0.94, 0.5, 9), new THREE.MeshStandardMaterial({ color: '#6cb24c', flatShading: true }));
-    const u = new THREE.Mesh(colored(jitter(new THREE.ConeGeometry(s2, 5, 9, 2).rotateX(Math.PI).translate(0, -2.75, 0), 0.6, ir() * 100), '#7a5a46'), vc);
-    const tree = new THREE.Mesh(treeGeos[ir() < 0.5 ? 0 : 1], vc);
-    tree.position.set(ir() - 0.5, 0.25, ir() - 0.5);
-    tree.scale.setScalar(1.2);
-    g.add(t, u, tree);
     g.position.set(x, y, z);
-    g.userData = { y, phase: ir() * 6 };
+    g.rotation.y = i * 1.3;
+    g.userData = { y, phase: i * 1.7 };
     islets.push(g);
     scene.add(g);
+  });
+  function buildIslets() {
+    const kit = GEO[theme === 'snow' ? 'snow' : 'grass'];
+    const surface = theme === 'autumn' ? mats.autumn : mats.td;
+    islets.forEach((g, i) => {
+      for (const m of g.children) m.geometry.dispose();
+      g.clear();
+      const r = rng(41 + i * 17), R = ISLETS[i][3];
+      const top = [], under = [];
+      const put = (geo, px, py, pz, k, rot = 0) => top.push(geo.clone().scale(k, k, k).rotateY(rot).translate(px, py, pz));
+      for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) {
+        const d = Math.hypot(a, b);
+        if (d > R + 0.2 || (d > R - 0.6 && r() < 0.35)) continue;
+        const px = a * TILE, pz = b * TILE;
+        put(kit.grass, px, 0, pz, 1);
+        under.push(rockGeos[Math.floor(r() * 3)].clone().scale(1, 0.5 + (R - d) * 0.75, 1).translate(px, 0, pz));
+        const q = r();
+        if (q < 0.45) { put(kit.trees[1], px + (r() - 0.5) * 0.8, 0, pz + (r() - 0.5) * 0.8, 3, r() * 6); if (r() < 0.6) put(kit.trees[0], px + 0.6, 0, pz - 0.5, 2.6, r() * 6); }
+        else if (q < 0.6) put(kit.stones, px, 0, pz, 2.4, r() * 6);
+      }
+      // Some islets keep the ruin of an old watchtower.
+      if (i % 3 === 1) { put(geometry('tower-round-bottom-a'), 0, 0, 0, 2); put(geometry('tower-round-top-a'), 0, 1.2, 0, 2, 0.5); }
+      g.add(new THREE.Mesh(mergeGeometries(top), surface), new THREE.Mesh(mergeGeometries(under), vc));
+      for (const u of [...top, ...under]) u.dispose();
+    });
   }
+  buildIslets();
 
   // ----- Enemy portal -----
   const portal = new THREE.Group();
@@ -330,7 +344,7 @@ export function buildIsland(scene) {
         float sw = sin(a * 3.0 + r * 9.0 - time * 3.0) * 0.5 + 0.5;
         float mask = smoothstep(1.0, 0.75, r);
         vec3 col = mix(vec3(0.35, 0.05, 0.6), vec3(1.0, 0.45, 1.0), sw * (1.0 - r));
-        gl_FragColor = vec4(col * 2.2 * mask, mask * (0.65 + sw * 0.35));
+        gl_FragColor = vec4(col * 1.25 * mask, mask * (0.65 + sw * 0.35));
       }`,
   });
   const swirl = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 3.6), swirlMat);
@@ -350,7 +364,7 @@ export function buildIsland(scene) {
   const base2 = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, 0.5, 8), plinthMat); base2.position.y = 0.67;
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.07, 6, 24), goldMat); ring.rotation.x = Math.PI / 2; ring.position.y = 0.95;
   [base1, base2, ring].forEach((m) => { m.castShadow = true; m.receiveShadow = true; crystal.add(m); });
-  const gemMat = new THREE.MeshStandardMaterial({ color: '#8fe9ff', emissive: '#2fc4ff', emissiveIntensity: 1.7, flatShading: true, roughness: 0.15, metalness: 0.1 });
+  const gemMat = new THREE.MeshStandardMaterial({ color: '#8fe9ff', emissive: '#2fc4ff', emissiveIntensity: 0.8, flatShading: true, roughness: 0.15, metalness: 0.1 });
   const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.75, 0).scale(1, 1.9, 1), gemMat);
   gem.position.y = 2.6;
   gem.castShadow = true;
@@ -443,6 +457,8 @@ export function buildIsland(scene) {
   fallPts.frustumCulled = false;
   root.add(fallPts);
 
+  const CLOUD_KEYS = { lit: ['#ffffff', '#ffd9c4', '#5f72b0'], shade: ['#b4d0f0', '#b48bb8', '#232f5e'], haze: ['#cfe5f7', '#e8a088', '#202a55'] };
+  const tmpCol = new THREE.Color();
   let health = 1;
   function update(time, dt) {
     windTime.value = time;
@@ -478,7 +494,7 @@ export function buildIsland(scene) {
       cloth.geometry.computeVertexNormals();
     }
     swirlMat.uniforms.time.value = time;
-    clouds.rotation.y += dt * 0.004;
+    clouds.rotation.y += dt * 0.006;
     for (const g of islets) g.position.y = g.userData.y + Math.sin(time * 0.5 + g.userData.phase) * 0.6;
     gem.position.y = 2.6 + Math.sin(time * 1.6) * 0.2;
     gem.rotation.y += dt * 0.7;
@@ -488,7 +504,7 @@ export function buildIsland(scene) {
       sh.rotation.y += dt * 2;
     });
     const flicker = health < 0.35 ? 0.6 + Math.random() * 0.4 : 1;
-    gemMat.emissiveIntensity = (0.5 + 1.2 * health) * flicker;
+    gemMat.emissiveIntensity = (0.25 + 0.55 * health) * flicker;
     crystalLight.intensity = (6 + 16 * health) * flicker;
     portalLight.intensity = 14 + Math.sin(time * 3) * 4;
     wind.rotation.y = 0;
@@ -501,10 +517,11 @@ export function buildIsland(scene) {
     setCrystalHealth(h) { health = h; },
     crystalPos: new THREE.Vector3(),
     portalPos: new THREE.Vector3(),
-    // Night dims the clouds' own glow and the waterfall.
+    // Clouds follow the hour: white by day, peach at sunset, slate blue at night.
     setTime(k) {
-      cloudMat.emissiveIntensity = 0.18 * (1 - k * 0.85);
-      fallMat.opacity = 1;
+      const t = Math.min(1.999, k * 2), i = Math.floor(t), f = t - i;
+      const u = cloudMat.uniforms;
+      for (const [name, set] of Object.entries(CLOUD_KEYS)) u[name].value.set(set[i]).lerp(tmpCol.set(set[i + 1]), f);
     },
     // Region look: grass (the kit as it is), autumn (recoloured leaves) or snow (snow tiles).
     setTheme(t) {
@@ -514,7 +531,8 @@ export function buildIsland(scene) {
       const m = t === 'autumn' ? mats.autumn : mats.td;
       grass.geometry = g.grass; path.geometry = g.path; stones.geometry = g.stones;
       trees.forEach((tr, k) => { tr.geometry = g.trees[k]; tr.material = m; });
-      grass.material = m; path.material = m; stones.material = m;
+      grass.material = m; stones.material = m;
+      buildIslets();
       tuftMat.color.set(t === 'autumn' ? '#c98a32' : '#4f9a3a');
       dirt.material.color.set(t === 'snow' ? '#9fb3c8' : '#b87448');
       fallPts.visible = t !== 'grass';

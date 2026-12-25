@@ -6,13 +6,13 @@ import { buildIsland } from './render/island.js';
 import { createEffects } from './render/effects.js';
 import { createView } from './render/view.js';
 import { makeThumbnails } from './render/thumbs.js';
-import { createHud, loadSettings } from './ui/hud.js';
+import { createHud, loadSettings, josa } from './ui/hud.js';
 import { createAudio } from './audio.js';
 import { Game } from './game/sim.js';
 import { TOWER_ORDER, METEOR, POSSESS, ENEMIES } from './game/data.js';
-import { worldToTile, inGrid, tileToWorld, Board } from './game/map.js';
+import { worldToTile, inGrid, tileToWorld, Board, GRID_W, GRID_H } from './game/map.js';
 import { progress, submitScore, topScores } from './progress.js';
-import { stageOf, stageReward } from './game/stages.js';
+import { stageOf } from './game/stages.js';
 
 const canvas = document.getElementById('c');
 await loadAssets();
@@ -85,6 +85,9 @@ const hud = createHud(thumbs, {
       selectPiece(game.pieces.length - 1);
     } else nextHint();
   },
+  reroll() { audio.init(); if (game && game.reroll()) audio.play('draft'); else audio.play('error'); },
+  resume() { audio.init(); resumeRun(); },
+  settle() { audio.init(); settleOld(); },
   possess() { tryPossess(); },
   nextWave() {
     audio.init();
@@ -103,7 +106,7 @@ const hud = createHud(thumbs, {
     if (on === audio.settings.music) audio.toggle('music');
     syncAudioUi();
   },
-  start(sel) { audio.init(); runOpts = sel; startGame(); },
+  start(sel) { audio.init(); abandon(); settleOld(); runOpts = sel; startGame(); },
   heroCard() {
     audio.init();
     if (!game || !game.hero || game.possessed) return;
@@ -115,11 +118,15 @@ const hud = createHud(thumbs, {
   error() { audio.init(); audio.play('error'); },
   levelUp() { audio.init(); audio.play('levelUp'); },
   summon(rarity) { audio.init(); audio.play(rarity === 'legendary' ? 'legend' : 'summon'); },
-  restart() { startGame(); },
-  toMenu() { toMenu(); },
+  restart() { abandon(); startGame(); },
+  toMenu() {
+    // The daily run can't be saved, so leaving it counts what was reached.
+    if (game && game.mode === 'daily') abandon(); else if (game && game.state === 'playing') progress.saveRun(game);
+    toMenu();
+  },
   upgrade(path = 'a') { if (selected && !selected.isHero && path && game.upgrade(selected, path)) hud.setSelected(selected); else audio.play('error'); },
   special() { trySpecial(); },
-  preview(map, region) { if (!game) { island.setTheme(region || 'grass'); view.attach(null, new Board(map)); } },
+  preview(map, region) { if (!game) { island.setTheme(region || 'grass'); view.attach(null, new Board(map)); resetCamera(); ctx.controls.autoRotate = true; } },
   audioSettings() {
     const a = audio.settings;
     return { sfx: a.sfxVol, music: a.musicVol, sfxOn: a.sfx, musicOn: a.music };
@@ -157,7 +164,7 @@ function heroSkill() {
   if (!game || !game.hero || game.possessed) return;
   const H = game.hero;
   if (!H.placed) { beginHeroPlacing(); return; }
-  if (H.skillCd > 0) { audio.play('error'); hud.toast(`${H.def.skill.name}은 ${Math.ceil(H.skillCd)}초 뒤에 쓸 수 있어요`, '', 1100); return; }
+  if (H.skillCd > 0) { audio.play('error'); hud.toast(`${josa(H.def.skill.name, '은', '는')} ${Math.ceil(H.skillCd)}초 뒤에 쓸 수 있어요`, '', 1100); return; }
   if (!game.castHeroSkill()) audio.play('error');
 }
 
@@ -166,8 +173,17 @@ function syncAudioUi() {
 }
 syncAudioUi();
 
+// Automatic quality: when frames stay slow for a few seconds, step down once.
+let autoTier = 0, slowFor = 0, settingsNow = {};
+function watchSpeed(dt) {
+  if (settingsNow.quality !== 'auto' || autoTier >= 2 || document.hidden) return;
+  slowFor = dt > 1 / 32 ? slowFor + dt : Math.max(0, slowFor - dt * 2);
+  if (slowFor > 3) { autoTier++; slowFor = 0; ctx.setQuality(autoTier === 1 ? 'mid' : 'low'); }
+}
 function applySettings(s) {
-  ctx.setQuality(s.quality);
+  autoTier = 0; slowFor = 0;
+  ctx.setQuality(s.quality === 'auto' ? 'high' : s.quality);
+  settingsNow = s;
   ctx.setShake(s.shake);
   view.setNumbers(s.numbers);
 }
@@ -211,7 +227,7 @@ function nextHint() {
   if (!game || game.state !== 'playing' || game.waveIndex >= 0 || game.draft) { hud.hint(''); return; }
   if (game.hero && !game.hero.placed) hud.hint('아래의 영웅 카드를 눌러 영웅을 섬에 내려놓으세요');
   else if (game.pieces.length) hud.hint('아래의 땅 조각을 골라 섬에 붙여 보세요');
-  else if (!game.towers.length) hud.hint(touchMode ? '아래에서 포탑을 골라 길 옆 빈 땅에 세워 보세요' : '아래에서 포탑을 고르고 길 옆 빈 땅에 세워 보세요 (단축키 1~4)');
+  else if (!game.towers.length) hud.hint(touchMode ? '아래에서 포탑을 골라 길 옆 빈 땅에 세워 보세요' : '아래에서 포탑을 고르고 길 옆 빈 땅에 세워 보세요 (단축키 1~6)');
   else hud.hint('포탑으로 길을 막으면 적이 돌아가요 · 준비되면 라운드 시작');
 }
 
@@ -237,21 +253,44 @@ function setPaused(p) {
 function resetCamera() {
   ctx.controls.autoRotate = false;
   const portrait = innerWidth / innerHeight < 0.8;
+  const board = game ? game.board : new Board(hud.menuSelection().map);
+  const points = [];
+  for (let r = 0; r < GRID_H; r++) for (let c = 0; c < GRID_W; c++) if (board.isLand(c, r)) points.push(tileToWorld(c, r));
   // On tall screens look along the island's long side so the whole map fits.
-  if (portrait) ctx.camera.position.set(44, 50, 2);
-  else ctx.camera.position.set(-4, 34, 38);
-  ctx.controls.target.set(portrait ? 1 : 0, 0, portrait ? 0 : 1.5);
-  ctx.controls.update();
+  if (portrait) ctx.frame(points, new THREE.Vector3(0.62, 0.78, 0.02), { l: 0.02, r: 0.02, t: 0.17, b: 0.2 });
+  else ctx.frame(points, new THREE.Vector3(-0.07, 0.72, 0.7), { l: 0.05, r: 0.05, t: 0.14, b: 0.16 });
 }
 
-function startGame() {
+// Leaving a run for good still counts the rounds it beat.
+function abandon() {
+  if (!game || game.state !== 'playing') return;
+  if (game.cleared > 0) { progress.commit(game); submitScore(game); }
+  progress.clearRun();
+}
+function settleOld() {
+  const r = progress.settleSavedRun();
+  if (!r) return;
+  submitScore(r.g);
+  audio.play('coin');
+  hud.toast(`이전 판을 정리했어요<small>코인 +${r.reward?.coins || 0}</small>`, '', 1800);
+}
+function resumeRun() {
+  const g = progress.loadRun();
+  if (!g) { hud.toast('저장된 판을 불러오지 못했어요', '', 1600); hud.show('menu'); return; }
+  runOpts = { mode: g.mode, stage: g.stage, map: g.mapId, hard: g.hard };
+  startGame(g);
+}
+
+function startGame(restored = null) {
   endPossessCamera(true);
   endCine(true);
-  game = new Game({ mode: runOpts.mode, stage: runOpts.stage, map: runOpts.map, hero: progress.selectedHero(), unlocked: progress.unlockedSet() });
-  heroAsked = false;
+  game = restored || new Game({ mode: runOpts.mode, stage: runOpts.stage, map: runOpts.map, hard: runOpts.hard, hero: progress.selectedHero(), unlocked: progress.unlockedSet(), perks: { ...progress.state.perks }, towers: progress.openTowers() });
+  heroAsked = !!restored;
+  saveIn = 2;
   island.setTheme(game.mode === 'stage' ? game.stageDef.region : regionOf(game.mapId));
   view.attach(game);
-  hud.attach(game, { tutorial: !progress.tutorialDone() && game.mode === 'stage' });
+  audio.setMood(game.mode === 'stage' ? game.stageDef.region : regionOf(game.mapId));
+  hud.attach(game, { tutorial: !restored && !progress.tutorialDone() && game.mode === 'stage' });
   hitStop = 0;
   menuOffset(false);
   bossSeen.clear();
@@ -263,9 +302,10 @@ function startGame() {
   hud.setPaused(false);
   cancelPlacing();
   setSelected(null);
-  resetCamera();
   hud.show(null);
+  resetCamera();
   audio.play('draft');
+  if (restored) hud.toast(`라운드 ${game.waveIndex + 2}부터 이어서 해요`, '', 1600);
 }
 
 // On wide screens, shift the menu's picture right so the island sits beside the command column.
@@ -276,6 +316,7 @@ function menuOffset(on) {
   ctx.camera.updateProjectionMatrix();
 }
 addEventListener('resize', () => menuOffset(!game));
+addEventListener('visibilitychange', () => { if (document.hidden && game) progress.saveRun(game); });
 
 function regionOf(map) {
   for (let n = 1; n <= 12; n++) if (stageOf(n).map === map) return stageOf(n).region;
@@ -291,6 +332,7 @@ function toMenu() {
   view.attach(null, new Board(hud.menuSelection().map));
   ctx.setTimeOfDay(0.08);
   menuOffset(true);
+  audio.setMood('menu');
   hud.attach(null);
   paused = false;
   cancelPlacing();
@@ -534,7 +576,7 @@ function startPossessCamera(t) {
   P.yaw = Math.atan2(tx - tw.x, tz - tw.z);
   P.pitch = -0.42;
   P.cursor = { x: innerWidth / 2, y: innerHeight * 0.55 };
-  const r = game.stats(tw).range * 1.7;
+  const r = game.rideReach(tw);
   reachRing.scale.set(r, 1, r);
   reachRing.position.x = tw.x; reachRing.position.z = tw.z;
   reachRing.visible = true;
@@ -625,7 +667,7 @@ function resolveAim() {
     setRay({ clientX: P.cursor.x, clientY: P.cursor.y });
     P.aimPoint = ray.ray.intersectPlane(ground, hit) ? { x: hit.x, z: hit.z } : null;
   }
-  const far = P.aimPoint && Math.hypot(P.aimPoint.x - P.tower.x, P.aimPoint.z - P.tower.z) > game.stats(P.tower).range * 1.7;
+  const far = P.aimPoint && Math.hypot(P.aimPoint.x - P.tower.x, P.aimPoint.z - P.tower.z) > game.rideReach(P.tower);
   xhair.classList.toggle('lock', !!best && !far);
   xhair.classList.toggle('far', !P.aimPoint || far);
 }
@@ -701,9 +743,9 @@ addEventListener('keydown', (e) => {
   }
   if (paused || game.state !== 'playing') return;
   if (game.possessed) { if (k === 't') game.unpossess(); else if (k === 'e') trySpecial(); return; }
-  const idx = ['1', '2', '3', '4'].indexOf(k);
-  const pidx = ['5', '6', '7'].indexOf(k);
-  if (idx >= 0) document.querySelector(`.card[data-type="${TOWER_ORDER[idx]}"]`).click();
+  const idx = ['1', '2', '3', '4', '5', '6'].indexOf(k);
+  const pidx = ['7', '8', '9'].indexOf(k);
+  if (idx >= 0) { if (game.openTowers.includes(TOWER_ORDER[idx])) document.querySelector(`.card[data-type="${TOWER_ORDER[idx]}"]`).click(); }
   else if (pidx >= 0) { if (game.pieces[pidx]) selectPiece(pidx); }
   else if (k === 'r') rotatePiece();
   else if (k === 't' && selected) tryPossess();
@@ -743,7 +785,8 @@ function frame(now) {
         hud.bossIntro(ev.enemy.type);
         audio.play('bossIntro');
         if (!game.possessed) startCine(ev.enemy);
-      } else if (ev.t === 'death' && ev.enemy.def.boss) { hitStop = Math.max(hitStop, 0.14); ctx.addShake(0.9); }
+        audio.setMood('boss');
+      } else if (ev.t === 'death' && ev.enemy.def.boss) { hitStop = Math.max(hitStop, 0.14); ctx.addShake(0.9); if (!game.enemies.some((e) => e.def.boss && e.alive)) audio.setMood(null); }
       else if (ev.t === 'meteorImpact') hitStop = Math.max(hitStop, 0.07);
       else if (ev.t === 'special') hitStop = Math.max(hitStop, 0.09);
       else if (ev.t === 'possess') { endCine(false); startPossessCamera(ev.tower); }
@@ -765,10 +808,18 @@ function frame(now) {
       setSelected(null);
       audio.play(game.state === 'won' ? 'win' : 'lose');
       const g = game;
-      const result = progress.commit(g, stageReward);
+      const result = progress.commit(g);
+      progress.clearRun();
+      audio.setMood(null);
       submitScore(g);
       setTimeout(() => { if (game === g) { hud.showEnd(g, result); if (result.earned.length) audio.play('achieve'); } }, 1600);
     }
+    // Runs are saved between rounds, so closing the tab costs at most one round.
+    saveIn -= dt;
+    if (saveIn <= 0 && !paused) { saveIn = 2; progress.saveRun(game); }
+    // Optional: call the next round as soon as nothing is waiting for the player.
+    if (settingsNow.auto && !paused && game.waveIndex >= 0 && game.countdown != null && game.countdown < 15 && !placing && !selected && !game.draft && !game.pieces.length && !hud.sheetOpen()) game.startNextWave(true);
+    watchSpeed(dt);
     hud.update();
     ctx.setTimeOfDay(dayPhase(game));
   }
@@ -791,6 +842,7 @@ function dayPhase(g) {
 // The camera swings over to the boss as it comes out of the portal, then back.
 let hitStop = 0;
 let heroAsked = false;
+let saveIn = 2;
 const bossSeen = new Set();
 const cine = { on: false, t: 0, enemy: null, k: 0, pos: new THREE.Vector3(), target: new THREE.Vector3() };
 const CINE_IN = 0.6, CINE_HOLD = 1.5, CINE_OUT = 0.7;
@@ -823,9 +875,12 @@ function updateCine(dt) {
   const e = cine.enemy;
   const bx = e.pos.x, bz = e.pos.z;
   // A low three-quarter view in front of the boss, looking back at it.
-  const dir = new THREE.Vector3(cine.pos.x - bx, 0, cine.pos.z - bz).normalize();
-  cineEye.set(bx + dir.x * 13, 8.5, bz + dir.z * 13);
-  cineLook.set(bx, 1.6, bz);
+  const dir = new THREE.Vector3(cine.pos.x - bx, 0, cine.pos.z - bz).normalize().multiplyScalar(0.75);
+  dir.x += e.dir.x; dir.z += e.dir.z;
+  dir.normalize();
+  const far = 11 + e.def.size * 1.3;
+  cineEye.set(bx + dir.x * far, e.pos.y + 5.5, bz + dir.z * far);
+  cineLook.set(bx, e.pos.y + 1.4, bz);
   ctx.camera.position.lerpVectors(cine.pos, cineEye, k);
   const tg = new THREE.Vector3().lerpVectors(cine.target, cineLook, k);
   ctx.camera.lookAt(tg);
@@ -837,7 +892,7 @@ toMenu();
 requestAnimationFrame((t) => {
   last = t;
   frame(t);
-  setTimeout(() => document.getElementById('loading').classList.add('done'), 150);
+  setTimeout(() => { const l = document.getElementById('loading'); l.classList.add('done'); setTimeout(() => l.remove(), 700); }, 150);
 });
 
 // Expose a tiny hook for automated checks.

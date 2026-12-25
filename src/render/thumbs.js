@@ -1,6 +1,7 @@
 // Renders small portrait images of towers and enemies for the UI, using the real models.
 import * as THREE from 'three';
 import { buildTower, buildEnemy, buildHero } from './models.js';
+import { TOWER_ORDER } from '../game/data.js';
 import { HERO_ORDER } from '../game/heroes.js';
 
 export function makeThumbnails() {
@@ -42,9 +43,8 @@ export function makeThumbnails() {
     const box = new THREE.Box3().setFromObject(p.group);
     return shot(p.group, box.max.y);
   };
-  for (const type of ['arrow', 'cannon', 'frost', 'arcane']) {
+  for (const type of TOWER_ORDER) {
     tower[type] = towerShot(type, 1);
-    // Portraits of the two top-level branches, keyed like "arrow:a".
     // Portraits of the tier-3 and tier-4 looks of each path, keyed like "arrow:a" and "arrow:a:u".
     for (const b of ['a', 'b']) {
       tower[`${type}:${b}`] = towerShot(type, 2, b);
@@ -52,11 +52,12 @@ export function makeThumbnails() {
     }
   }
   const enemy = {};
-  for (const type of ['goblin', 'wolf', 'golem', 'bat', 'ogre', 'king', 'slime', 'slimelet', 'shaman', 'healer', 'saboteur', 'golden', 'titan', 'overlord']) {
+  for (const type of ['goblin', 'wolf', 'golem', 'bat', 'ogre', 'king', 'slime', 'slimelet', 'shaman', 'healer', 'saboteur', 'golden', 'titan', 'overlord', 'charger', 'phantom', 'carrier', 'skyfort']) {
     const m = buildEnemy(type);
     if (type === 'bat') m.body.position.y = 0.5;
+    if (type === 'carrier' || type === 'skyfort') m.body.position.y = 0.2;
     if (m.mixer) { m.actions.walk.stop(); m.actions.idle.play(); m.mixer.update(0.3); }
-    enemy[type] = shot(m.group, Math.max(1, m.height), 0.5);
+    enemy[type] = shot(m.group, type === 'skyfort' ? 3 : type === 'carrier' ? 1.3 : Math.max(1, m.height), 0.5);
   }
   const hero = {};
   for (const id of HERO_ORDER) {

@@ -83,9 +83,14 @@ export async function loadAssets() {
   const isPink = (h, s) => h >= 255 && h <= 330 && s > 0.3;
   mats.frost = std(recolor('td', (h, s, l) => (isOrange(h, s) ? [198, 0.62, Math.min(0.82, l + 0.12)] : isPink(h, s) ? [188, 0.85, Math.min(0.85, l + 0.1)] : null)));
   mats.cannon = std(recolor('td', (h, s, l) => (isOrange(h, s) ? [356, 0.62, l * 0.82] : null)));
-  mats.vein = std(textures.td, { emissive: '#ffffff', emissiveMap: textures.td, emissiveIntensity: 1.5 });
-  // Autumn region: the kit's greens turn to orange and red leaves.
-  mats.autumn = std(recolor('td', (h, s, l) => (h >= 60 && h <= 170 && s > 0.18 ? [12 + (l * 60) % 30, Math.min(0.85, s * 1.15 + 0.1), Math.min(0.7, l * 1.02)] : null)));
+  // The catapult's violet trim turns mossy green, the beacon's orange turns to gold.
+  mats.mortar = std(recolor('td', (h, s, l) => (h >= 245 && h <= 300 && s > 0.25 ? [96, 0.38, l * 0.82] : null)));
+  mats.beacon = std(recolor('td', (h, s, l) => (isOrange(h, s) ? [43, 0.85, Math.min(0.72, l + 0.06)] : null)));
+  // Roads: the kit's dirt is a loud orange, so it becomes pale sand.
+  mats.road = std(recolor('td', (h, s, l) => (isOrange(h, s) ? [36, 0.4, Math.min(0.8, l * 0.72 + 0.3)] : null)), { roughness: 0.95 });
+  mats.vein = std(textures.td, { emissive: '#ffffff', emissiveMap: textures.td, emissiveIntensity: 0.9 });
+  // Autumn region: the kit's light greens (ground) turn to dry gold, the dark ones (trees) to red leaves.
+  mats.autumn = std(recolor('td', (h, s, l) => (h >= 60 && h <= 170 && s > 0.18 ? (l >= 0.465 ? [50, 0.5, l * 0.96] : [6 + (l - 0.3) * 150, 0.72, l + 0.09]) : null)));
 }
 
 export function modelSize(name) { return models[name].size; }
