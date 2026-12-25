@@ -1,5 +1,5 @@
 // Contents of the constellation, mission and encyclopedia sheets.
-import { ENEMIES, TOWERS, TOWER_ORDER, TOWER_UNLOCK } from '../game/data.js';
+import { CARDS, EVOLUTIONS, ENEMIES, TOWERS, TOWER_ORDER, TOWER_UNLOCK } from '../game/data.js';
 import { UPGRADES } from '../game/upgrades.js';
 import { PERKS, PERK_ORDER, perkNext } from '../game/perks.js';
 import { progress, MISSION_REWARD } from '../progress.js';
@@ -30,8 +30,12 @@ export function missionsHtml(ICONS) {
 }
 
 const SPEED = (v) => (v >= 3.4 ? '아주 빠름' : v >= 2.5 ? '빠름' : v >= 1.5 ? '보통' : '느림');
-export function codexHtml(ICONS, thumbs, tab) {
-  const tabs = `<div class="seg codex-tabs"><button data-codex="enemy" class="${tab === 'enemy' ? 'on' : ''}">적</button><button data-codex="tower" class="${tab === 'tower' ? 'on' : ''}">포탑</button></div>`;
+export function codexHtml(ICONS, thumbs, tab, cardIcon) {
+  const tabs = `<div class="seg codex-tabs"><button data-codex="enemy" class="${tab === 'enemy' ? 'on' : ''}">적</button><button data-codex="tower" class="${tab === 'tower' ? 'on' : ''}">포탑</button><button data-codex="evo" class="${tab === 'evo' ? 'on' : ''}">카드 진화</button></div>`;
+  if (tab === 'evo') {
+    const part = (id) => `<span class="evo-part"><span class="mi">${cardIcon(id, thumbs)}</span>${CARDS[id].name}</span>`;
+    return `${tabs}<p class="sheet-note">한 판에서 짝이 되는 축복 두 장을 모으면 다음 보상에 진화 카드가 나와요.</p><div class="codex">${EVOLUTIONS.map((id) => `<div class="cx evo"><span class="evo-art">${cardIcon(id, thumbs)}</span><div><b>${CARDS[id].name}</b><small>${CARDS[id].desc}</small><div class="evo-from">${CARDS[id].evo.map(part).join('<i>+</i>')}</div></div></div>`).join('')}</div>`;
+  }
   if (tab === 'enemy') {
     const seen = progress.state.seen;
     const ids = Object.keys(ENEMIES).filter((id) => id !== 'slimelet').sort((a, b) => !!ENEMIES[a].boss - !!ENEMIES[b].boss);

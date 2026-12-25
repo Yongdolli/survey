@@ -224,8 +224,9 @@ export function createEffects(scene, camera, renderer, overlay) {
   const meteorGeo = new THREE.DodecahedronGeometry(0.9, 0);
   const meteorMat = new THREE.MeshStandardMaterial({ color: '#4a2a1a', emissive: '#ff5a1a', emissiveIntensity: 1.4, flatShading: true });
   function meteor(m) {
-    const warn = ring({ x: m.x, y: 0, z: m.z }, 4.6, '#ff5a3a', m.t, { from: 1, hold: true });
+    const warn = ring({ x: m.x, y: 0, z: m.z }, m.small ? 3 : 4.6, '#ff5a3a', m.t, { from: 1, hold: true });
     const rock = new THREE.Mesh(meteorGeo, meteorMat);
+    if (m.small) rock.scale.setScalar(0.55);
     scene.add(rock);
     meteors.push({ m, warn, rock, t: m.t, max: m.t });
   }
@@ -300,7 +301,7 @@ export function createEffects(scene, camera, renderer, overlay) {
       const h = 34 * (1 - k * k);
       o.rock.position.set(o.m.x - 10 * (1 - k), h, o.m.z - 6 * (1 - k));
       o.rock.rotation.x += dt * 4; o.rock.rotation.y += dt * 3;
-      for (let j = 0; j < 5; j++) {
+      for (let j = 0; j < (o.m.small ? 2 : 5); j++) {
         glowP.spawn({ x: o.rock.position.x + rand(0.5), y: o.rock.position.y + rand(0.5), z: o.rock.position.z + rand(0.5), vx: rand(1), vy: 2, vz: rand(1), ...C(j % 2 ? '#ff7a2a' : '#ffd25a', 2), size: 0.9, life: 0.45, drag: 2, grow: 0.5 });
       }
       if (o.t <= 0) {

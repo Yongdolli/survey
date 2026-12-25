@@ -22,11 +22,11 @@ const DEFS = [
   { region: 'grass', pool: ['goblin', 'wolf', 'slime', 'bat', 'golem', 'shaman'], boss: ['titan'], gold: 210, lives: 20 },
   { region: 'autumn', pool: ['goblin', 'wolf', 'slime', 'bat', 'golem', 'shaman', 'healer'], boss: ['ogre', 'ogre'], mid: 'ogre', gold: 220, lives: 20 },
   { region: 'autumn', pool: ['goblin', 'wolf', 'slime', 'bat', 'golem', 'shaman', 'healer', 'saboteur'], boss: ['king'], mid: 'ogre', gold: 230, lives: 20 },
-  { region: 'autumn', pool: ['goblin', 'wolf', 'slime', 'bat', 'golem', 'shaman', 'healer', 'saboteur', 'charger'], boss: ['skyfort'], mid: 'ogre', ease: 0.9, gold: 260, lives: 20 },
+  { region: 'autumn', pool: ['goblin', 'wolf', 'slime', 'bat', 'golem', 'shaman', 'healer', 'saboteur', 'charger'], boss: ['skyfort'], mid: 'ogre', ease: 0.95, gold: 260, lives: 20 },
   { region: 'autumn', pool: ['goblin', 'wolf', 'slime', 'bat', 'golem', 'shaman', 'healer', 'saboteur', 'charger', 'carrier'], boss: ['king', 'titan'], mid: 'titan', gold: 250, lives: 20 },
   { region: 'snow', pool: ['goblin', 'wolf', 'slime', 'bat', 'golem', 'shaman', 'healer', 'saboteur', 'charger', 'carrier', 'phantom'], boss: ['titan', 'titan'], mid: 'ogre', gold: 260, lives: 20 },
   { region: 'snow', pool: ['goblin', 'wolf', 'slime', 'bat', 'golem', 'shaman', 'healer', 'saboteur', 'charger', 'carrier', 'phantom'], boss: ['king', 'skyfort'], mid: 'titan', gold: 270, lives: 20 },
-  { region: 'snow', pool: ['goblin', 'wolf', 'slime', 'bat', 'golem', 'shaman', 'healer', 'saboteur', 'charger', 'carrier', 'phantom'], boss: ['titan', 'king', 'titan'], mid: 'titan', ease: 0.84, gold: 320, lives: 20 },
+  { region: 'snow', pool: ['goblin', 'wolf', 'slime', 'bat', 'golem', 'shaman', 'healer', 'saboteur', 'charger', 'carrier', 'phantom'], boss: ['titan', 'king', 'titan'], mid: 'titan', ease: 0.92, gold: 320, lives: 20 },
   { region: 'snow', pool: ['goblin', 'wolf', 'slime', 'bat', 'golem', 'shaman', 'healer', 'saboteur', 'charger', 'carrier', 'phantom'], boss: ['overlord'], mid: 'skyfort', gold: 300, lives: 20 },
 ];
 
@@ -36,7 +36,7 @@ export const STAGES = DEFS.map((d, i) => ({
   map: MAP_ORDER[i],
   rounds: ROUNDS[i],
   // Enemy health grows with the stage on top of the usual growth from round to round.
-  hp: (1 + 0.035 * i) * (d.ease || 1),
+  hp: (1 + 0.045 * i) * (d.ease || 1),
   // Chance that an ordinary enemy turns up as an elite.
   elite: i < 2 ? 0 : 0.02 + 0.012 * (i - 2),
   // The enemy the stage introduces, shown on the stage card.

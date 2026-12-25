@@ -110,6 +110,9 @@ export function createAudio() {
     summon: () => { tone({ type: 'sine', f: 220, f2: 880, t: 0.9, v: 0.1, at: 0.3 }); [1047, 1319, 1568, 2093].forEach((f, i) => tone({ type: 'triangle', f, t: 0.5, v: 0.08, delay: 0.8 + i * 0.07 })); },
     legend: () => { noise({ t: 1.2, v: 0.15, f: 6000, type: 'highpass', at: 0.2 }); [523, 659, 784, 1047, 1319, 1568, 2093].forEach((f, i) => tone({ type: 'triangle', f, t: 0.7, v: 0.1, delay: 0.8 + i * 0.08 })); },
     levelUp: () => [659, 988, 1319].forEach((f, i) => tone({ type: 'square', f, t: 0.18, v: 0.05, delay: i * 0.05, filter: { f: 3500 } })),
+    fever: () => { noise({ t: 0.7, v: 0.25, f: 400, f2: 5000, type: 'bandpass', q: 0.8 }); [262, 392, 523, 784, 1047].forEach((f, i) => tone({ type: 'sawtooth', f, t: 0.35, v: 0.08, delay: i * 0.05, filter: { f: 2600 } })); },
+    feverReady: () => [784, 1175].forEach((f, i) => tone({ type: 'triangle', f, t: 0.3, v: 0.1, delay: i * 0.1 })),
+    combo: () => [880, 1109, 1319].forEach((f, i) => tone({ type: 'square', f, t: 0.1, v: 0.045, delay: i * 0.045, filter: { f: 3500 } })),
     lose: () => [392, 349, 311, 262].forEach((f, i) => tone({ type: 'sawtooth', f, t: 0.6, v: 0.1, delay: i * 0.25, filter: { f: 1000 } })),
   };
   const GAP = { arrow: 0.05, hit: 0.04, die: 0.04, zap: 0.06, frost: 0.08, cannon: 0.06, boom: 0.06, coin: 0.05, shatter: 0.05, pop: 0.05, beam: 0.08, shield: 0.2, heal: 0.2, jam: 0.2 };

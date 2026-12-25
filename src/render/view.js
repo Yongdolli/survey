@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { bake } from './bake.js';
 import { buildTower, animateTower, buildEnemy, resetEnemy, animateEnemy, buildScaffold, buildHero, animateHero, heroCheer } from './models.js';
-import { TOWERS, TILE } from '../game/data.js';
+import { TOWERS, TILE, CARDS } from '../game/data.js';
 import { tileToWorld } from '../game/map.js';
 
 const ENEMY_SCALE = { goblin: 1.25, wolf: 1.3, golem: 1.15, bat: 1.35, ogre: 1.45, king: 1.5, slime: 1.1, slimelet: 1.1, shaman: 1.2, healer: 1.2, saboteur: 1.2, golden: 1.25, titan: 1.3, overlord: 1.35, charger: 1.2, phantom: 1.2, carrier: 1, skyfort: 1 };
@@ -679,10 +679,17 @@ export function createView(ctx, island, fx, audio) {
         audio.play('boss');
         break;
       }
-      case 'meteorCast': fx.meteor(ev.meteor); audio.play('meteorCast'); break;
+      case 'meteorCast': fx.meteor(ev.meteor); if (!ev.meteor.small) audio.play('meteorCast'); break;
       case 'meteorImpact': {
         const m = ev.meteor;
         const p = { x: m.x, y: 0.5, z: m.z };
+        if (m.small) {
+          fx.burst(fx.glowP, p, 30, { color: fx.C('#ff7a2a', 2.6), color2: fx.C('#ffd25a', 2.6), speed: 7, size: 0.5, life: 0.5, up: 1, gravity: 6 });
+          fx.ring(p, ev.radius, '#ffb062', 0.4);
+          addShake(0.25);
+          audio.play('boom');
+          break;
+        }
         fx.burst(fx.glowP, p, 90, { color: fx.C('#ff7a2a', 3), color2: fx.C('#ffd25a', 3), speed: 11, size: 0.8, life: 0.7, up: 1, gravity: 6 });
         fx.burst(fx.softP, p, 40, { color: fx.C('#5a4c44'), speed: 4, size: 1.6, life: 1.6, up: 0.7, grow: 2.2, alpha: 0.7 });
         fx.burst(fx.softP, p, 30, { color: fx.C('#3a2c22'), speed: 9, size: 0.3, life: 1.2, up: 1.6, gravity: 16, drag: 0.4 });
@@ -753,6 +760,41 @@ export function createView(ctx, island, fx, audio) {
         audio.play('thunder');
         break;
       }
+      case 'thunder': {
+        for (const p of ev.points) {
+          fx.lightning([{ x: p.x + fx.rand(1), y: 16, z: p.z + fx.rand(1) }, { x: p.x + fx.rand(0.5), y: 8, z: p.z }, p], { life: 0.3, width: 0.18, jitter: 0.9 });
+          fx.ring({ x: p.x, z: p.z }, 2.4, '#e7a6ff', 0.4);
+        }
+        addShake(0.12);
+        audio.play('thunder');
+        break;
+      }
+      case 'zero': {
+        fx.ring({ x: ev.tower.x, z: ev.tower.z }, ev.range, '#ffffff', 0.8, { from: 0.05 });
+        fx.burst(fx.glowP, { x: ev.tower.x, y: 1.5, z: ev.tower.z }, 36, { color: fx.C('#dff9ff', 2), speed: ev.range * 1.3, size: 0.3, life: 0.7, up: 0.3, drag: 2.5 });
+        audio.play('freeze');
+        break;
+      }
+      case 'volley': fx.burst(fx.glowP, muzzleWorld(ev.tower), 16, { color: fx.C('#ffe3a0', 2.4), speed: 5, size: 0.26, life: 0.35, up: 0.6 }); audio.play('pierce'); break;
+      case 'evolve': {
+        const c = CARDS[ev.id];
+        for (const t of game.towers) {
+          if (c.tower ? t.type !== c.tower : c.hero) continue;
+          fx.ring({ x: t.x, z: t.z }, 2.2, '#d9a6ff', 0.8);
+          fx.burst(fx.glowP, { x: t.x, y: 1, z: t.z }, 18, { color: fx.C('#ffe27a', 2.4), color2: fx.C('#c48bff', 2.4), speed: 3, size: 0.32, life: 0.9, up: 2, upBias: 0.8 });
+        }
+        addShake(0.3);
+        audio.play('legend');
+        break;
+      }
+      case 'fever':
+        for (const t of game.towers) fx.ring({ x: t.x, z: t.z }, 1.9, '#ff9a3a', 0.6);
+        fx.ring({ x: island.crystalPos.x, z: island.crystalPos.z }, 9, '#ffc14a', 0.9, { from: 0.05 });
+        addShake(0.45);
+        audio.play('fever');
+        break;
+      case 'feverReady': audio.play('feverReady'); break;
+      case 'combo': audio.play('combo'); break;
       case 'special': audio.play('special'); break;
       case 'unjam': fx.burst(fx.glowP, { x: ev.tower.x, y: 2, z: ev.tower.z }, 8, { color: fx.C('#9fe2ff', 1.8), speed: 2, size: 0.25, life: 0.4, up: 1 }); break;
       case 'tooFar': case 'miss': audio.play('error'); break;
@@ -850,6 +892,11 @@ export function createView(ctx, island, fx, audio) {
       if (selected === H) showRange(H.x, H.z, H.def.range, '#ffe27a');
     } else if (hero) hero.m.group.visible = false;
     zoneFx(dt);
+    // Towers smoulder while the fever lasts.
+    if (dt > 0 && game.feverT > 0 && game.towers.length) for (let i = 0; i < 2; i++) {
+      const t = game.towers[Math.floor(Math.random() * game.towers.length)];
+      fx.glowP.spawn({ x: t.x + fx.rand(0.9), y: 0.4 + Math.random() * 1.6, z: t.z + fx.rand(0.9), vy: 2.4, ...fx.C(Math.random() < 0.5 ? '#ff6a2a' : '#ffc14a', 2.2), size: 0.3, life: 0.6 });
+    }
 
     updateDying(dt);
     fx.syncProjectiles(game.projectiles);

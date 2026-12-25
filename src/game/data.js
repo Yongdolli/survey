@@ -234,6 +234,41 @@ export const CARDS = {
   thunderMeteor: { name: '천둥 유성', max: 1, rare: true, locked: 'meteor10', desc: '유성 피해 +50%, 맞은 적이 2초 동안 멈춰요.' },
   midas:     { name: '미다스의 손', max: 1, rare: true, locked: 'golden', desc: '처치 골드 +10%, 라운드 보너스 +50%.' },
   ace:       { name: '하늘의 에이스', max: 1, rare: true, locked: 'pilot', desc: '탑승 중 피해가 2.5배에서 3.5배로, 특수기를 두 번 쓸 수 있어요.' },
+  // Evolutions: offered only to a run that already holds both ingredients.
+  inferno:    { name: '용암 포탄', evo: ['burn', 'bigShell'], tower: 'cannon', max: 1, rare: true, desc: '대포가 떨어진 자리가 3초 동안 용암으로 끓어요.' },
+  arrowStorm: { name: '천 개의 화살', evo: ['crit', 'twin'], tower: 'arrow', max: 1, rare: true, desc: '석궁탑이 다섯 번 쏠 때마다 사거리 안 적 여덟에게 한꺼번에 쏴요.' },
+  absoluteZero: { name: '얼어붙은 세계', evo: ['shards', 'deepCold'], tower: 'frost', max: 1, rare: true, desc: '서리탑의 네 번째 파동마다 범위 안 적이 모두 1.2초 얼어붙어요.' },
+  thunderGod: { name: '하늘의 분노', evo: ['chainPlus', 'overcharge'], tower: 'arcane', max: 1, rare: true, desc: '비전탑이 세 번 공격할 때마다 하늘에서 벼락이 떨어져 주변까지 태워요.' },
+  quake:      { name: '대지진', evo: ['bigRock', 'precision'], tower: 'mortar', max: 1, rare: true, desc: '투석탑 바위가 적을 0.6초 멈추고, 곧이어 여진이 한 번 더 덮쳐요.' },
+  awaken:     { name: '영웅 각성', evo: ['bond', 'haste'], hero: true, max: 1, rare: true, desc: '영웅 공격 속도 +40%. 스킬을 쓸 때마다 열기가 30% 차올라요.' },
+  goldenAge:  { name: '황금시대', evo: ['interest', 'bounty'], max: 1, rare: true, desc: '가진 골드 30마다 모든 포탑 피해 +1% (최대 +40%).' },
+  starfall:   { name: '유성우', evo: ['meteorMaster', 'execute'], max: 1, rare: true, desc: '유성을 부르면 작은 유성 다섯 개가 뒤따라 떨어져요.' },
+};
+export const EVOLUTIONS = Object.keys(CARDS).filter((id) => CARDS[id].evo);
+// What a card can grow into, and the other card it needs.
+export function evolutionOf(id) {
+  const evo = EVOLUTIONS.find((e) => CARDS[e].evo.includes(id));
+  return evo ? { id: evo, other: CARDS[evo].evo.find((x) => x !== id) } : null;
+}
+
+// Fever: kills heat the gauge (about one full gauge a round), the player decides when to spend it.
+export const FEVER = { time: 8, rate: 1.6, gold: 1.5, extend: 0.1, extendMax: 4, comboGap: 1.5 };
+// Kill streaks pay out once at each of these.
+export const COMBO = [[15, 5], [30, 10], [60, 20], [100, 35], [200, 60]];
+
+// Contracts: a harder next round, taken by choice, that pays only if nothing gets through.
+export const CONTRACTS = {
+  swarm:   { name: '몰려오는 무리', desc: '적이 50% 더 많이 와요' },
+  tough:   { name: '두꺼운 가죽', desc: '적 체력이 35% 높아져요' },
+  rush:    { name: '성난 질주', desc: '적이 25% 빨라져요' },
+  elite:   { name: '정예 행렬', desc: '정예가 훨씬 자주 나와요' },
+  silence: { name: '맨손 승부', desc: '유성과 영웅 스킬을 못 써요' },
+};
+export const CONTRACT_REWARDS = {
+  gold:  { name: (n) => `${n} 골드` },
+  rare:  { name: () => '다음 보상에 희귀 축복 확정, 다시 뽑기 +1' },
+  life:  { name: () => '생명 +3' },
+  fever: { name: () => '열기 가득, 다시 뽑기 +1' },
 };
 
 // ---------- Synergies between neighbouring towers ----------

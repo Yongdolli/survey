@@ -35,6 +35,10 @@ export const ACHIEVEMENTS = [
   { id: 'streak8', name: '빈틈없는 방어', desc: '한 판에서 여덟 라운드 연속으로 적을 하나도 놓치지 않기', gems: 100 },
   { id: 'hard1', name: '악몽에서 깨어나', desc: '악몽 난이도 스테이지 하나 클리어', gems: 150 },
   { id: 'hardAll', name: '밤을 끝낸 자', desc: '열두 스테이지 모두 악몽 난이도로 클리어', gems: 600 },
+  { id: 'combo50', name: '쉴 틈 없는 공격', desc: '한 번에 60마리 연속 처치', gems: 80 },
+  { id: 'evolve', name: '진화의 순간', desc: '축복 카드 진화시키기', gems: 80 },
+  { id: 'evolve3', name: '완성된 조합', desc: '한 판에서 카드를 세 번 진화시키기', gems: 200 },
+  { id: 'contracts', name: '겁 없는 계약자', desc: '위험 계약 누적 10번 성공', goal: 10, stat: 'contracts', gems: 120 },
   { id: 'missions', name: '성실한 수호자', desc: '오늘의 임무 누적 30개 완료', goal: 30, stat: 'missions', gems: 200 },
   { id: 'kills', name: '전설의 수호자', desc: '누적 5,000마리 처치', goal: 5000, stat: 'kills', gems: 200 },
 ];
@@ -47,6 +51,8 @@ export const MISSIONS = [
   { id: 'boss', text: '보스 3마리 처치', goal: 3 },
   { id: 'skill', text: '영웅 스킬 15번 쓰기', goal: 15 },
   { id: 'special', text: '탑승 특수기 3번 쓰기', goal: 3 },
+  { id: 'fever', text: '열기 6번 터뜨리기', goal: 6 },
+  { id: 'contract', text: '위험 계약 2번 성공', goal: 2 },
   { id: 'meteor', text: '유성으로 25마리 처치', goal: 25 },
   { id: 'tier4', text: '4단계 포탑 2개 만들기', goal: 2 },
   { id: 'daily', text: '오늘의 도전 한 번 하기', goal: 1, need: () => state.stages[2]?.cleared },
@@ -64,7 +70,7 @@ function blank() {
     daily: {},         // dayKey -> best score
     dailyPaid: {},     // dayKey -> true once the day's gems are paid
     done: {},          // achievement id -> time
-    totals: { wallKills: 0, possessKills: 0, kills: 0, elites: 0, heroSkills: 0, ultimates: [], missions: 0 },
+    totals: { wallKills: 0, possessKills: 0, kills: 0, elites: 0, heroSkills: 0, ultimates: [], missions: 0, contracts: 0 },
     hard: {},          // stage number -> { stars, cleared } on the nightmare version
     perks: {},         // constellation id -> level
     seen: {},          // enemy type -> how many were beaten
@@ -176,7 +182,7 @@ export const progress = {
     this.missions();
     const c = state.mission.count, add = (k, n) => { if (n) c[k] = (c[k] || 0) + n; };
     add('kill', g.kills); add('rounds', g.cleared); add('boss', g.tally.bosses); add('skill', g.tally.heroSkills);
-    add('special', g.tally.specials); add('meteor', g.tally.meteorKills);
+    add('special', g.tally.specials); add('meteor', g.tally.meteorKills); add('fever', g.tally.fevers); add('contract', g.tally.contracts);
     add('tier4', g.towers.filter((t) => t.ultimate).length);
     add('clear', g.mode === 'stage' && g.state === 'won' ? 1 : 0);
     add('daily', g.mode === 'daily' ? 1 : 0);
@@ -257,6 +263,7 @@ export const progress = {
     t.kills += g.kills;
     t.elites += g.tally.elites;
     t.heroSkills += g.tally.heroSkills;
+    t.contracts += g.tally.contracts;
     t.ultimates = [...new Set([...t.ultimates, ...g.tally.ultimates])];
 
     const earned = [];
@@ -294,6 +301,9 @@ export const progress = {
       give('daily', g.mode === 'daily' && g.state === 'won');
       give('meteor10', g.tally.meteorBest >= 10);
       give('golden', g.tally.golden > 0);
+      give('combo50', g.tally.bestCombo >= 60);
+      give('evolve', g.tally.evolved > 0);
+      give('evolve3', g.tally.evolved >= 3);
     }
     for (const a of ACHIEVEMENTS) if (a.goal) give(a.id, this.statValue(a) >= a.goal);
   },

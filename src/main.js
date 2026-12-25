@@ -72,6 +72,7 @@ const hud = createHud(thumbs, {
     audio.init();
     if (!game || game.possessed) return;
     if (placing === 'meteor') return cancelPlacing();
+    if (game.silenced()) { audio.play('error'); hud.toast('계약 때문에 이번 라운드에는 못 써요', '', 1300); return; }
     if (game.meteorCd > 0) { audio.play('error'); hud.toast(`유성은 ${Math.ceil(game.meteorCd)}초 뒤에 쓸 수 있어요`, '', 1200); return; }
     setSelected(null);
     beginPlacing('meteor', touchMode ? '유성을 떨어뜨릴 곳을 탭하세요' : '유성을 떨어뜨릴 곳을 클릭하세요 · Esc로 취소');
@@ -87,6 +88,8 @@ const hud = createHud(thumbs, {
       selectPiece(game.pieces.length - 1);
     } else nextHint();
   },
+  fever() { tryFever(); },
+  contract(on) { audio.init(); audio.play(on ? 'possess' : 'click'); },
   reroll() { audio.init(); if (game && game.reroll()) audio.play('draft'); else audio.play('error'); },
   resume() { audio.init(); resumeRun(); },
   settle() { audio.init(); settleOld(); },
@@ -161,11 +164,20 @@ function beginHeroPlacing() {
   beginPlacing('hero', game.hero.placed ? (touchMode ? '영웅이 달려갈 칸을 탭하세요' : '영웅이 달려갈 빈 땅을 클릭하세요 · Esc로 취소') : heroHint);
 }
 
+function tryFever() {
+  audio.init();
+  if (!game || paused || game.state !== 'playing' || game.startFever()) return;
+  audio.play('error');
+  if (game.feverT > 0 || game.draft) return;
+  hud.toast(game.heat < 1 ? `열기 ${Math.floor(game.heat * 100)}%<small>적을 쓰러뜨리면 차올라요</small>` : '적이 나타나면 터뜨릴 수 있어요', '', 1200);
+}
+
 function heroSkill() {
   audio.init();
   if (!game || !game.hero || game.possessed) return;
   const H = game.hero;
   if (!H.placed) { beginHeroPlacing(); return; }
+  if (game.silenced()) { audio.play('error'); hud.toast('계약 때문에 이번 라운드에는 못 써요', '', 1300); return; }
   if (H.skillCd > 0) { audio.play('error'); hud.toast(`${josa(H.def.skill.name, '은', '는')} ${Math.ceil(H.skillCd)}초 뒤에 쓸 수 있어요`, '', 1100); return; }
   if (!game.castHeroSkill()) audio.play('error');
 }
@@ -746,6 +758,7 @@ addEventListener('keydown', (e) => {
   if (game.draft && hud.draftOpen()) {
     const i = ['1', '2', '3'].indexOf(k);
     if (i >= 0 && game.draft.options[i]) document.querySelector(`[data-opt="${i}"]`).click();
+    else if (k === 'c' && game.draft.contract) document.getElementById('contract').click();
     return;
   }
   if (k === 'escape') {
@@ -756,6 +769,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (paused || game.state !== 'playing') return;
+  if (k === 'g') { tryFever(); return; }
   if (game.possessed) { if (k === 't') game.unpossess(); else if (k === 'e') trySpecial(); return; }
   const idx = ['1', '2', '3', '4', '5', '6'].indexOf(k);
   const pidx = ['7', '8', '9'].indexOf(k);
@@ -803,7 +817,7 @@ function frame(now) {
         if (!game.possessed) startCine(ev.enemy);
         audio.setMood('boss');
       } else if (ev.t === 'death' && ev.enemy.def.boss) { hitStop = Math.max(hitStop, 0.14); ctx.addShake(0.9); if (!game.enemies.some((e) => e.def.boss && e.alive)) audio.setMood(null); }
-      else if (ev.t === 'meteorImpact') hitStop = Math.max(hitStop, 0.07);
+      else if (ev.t === 'meteorImpact' && !ev.meteor.small) hitStop = Math.max(hitStop, 0.07);
       else if (ev.t === 'special') hitStop = Math.max(hitStop, 0.09);
       else if (ev.t === 'possess') { endCine(false); startPossessCamera(ev.tower); }
       else if (ev.t === 'unpossess') endPossessCamera();

@@ -1,5 +1,5 @@
 // DOM user interface: top bar, build bar, tower panel, toasts and screens.
-import { TOWERS, TOWER_ORDER, ENEMIES, TARGET_MODES, METEOR, CARDS, SYNERGIES, EVENTS, SPECIALS, MODES, RULES, TOWER_UNLOCK } from '../game/data.js';
+import { TOWERS, TOWER_ORDER, ENEMIES, TARGET_MODES, METEOR, CARDS, SYNERGIES, EVENTS, SPECIALS, MODES, RULES, TOWER_UNLOCK, FEVER, CONTRACTS, CONTRACT_REWARDS, evolutionOf } from '../game/data.js';
 import { FEATURES, MAPS, Board } from '../game/map.js';
 import { STAGES, REGIONS, stageOf, STAGE_COUNT, stageReward, ruleOf, HARD } from '../game/stages.js';
 import { UPGRADES } from '../game/upgrades.js';
@@ -37,6 +37,8 @@ export const ICONS = {
   moon: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></svg>',
   book: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 5c3-1.2 6-1 8 .6V20c-2-1.4-5-1.7-8-.6zM21 5c-3-1.2-6-1-8 .6V20c2-1.4 5-1.7 8-.6z"/></svg>',
   list: '<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="3" fill="currentColor"/><path d="M8 9l1.8 1.8L13 7.6M8 15.4l1.8 1.8 3.2-3.2M15 10h2M15 16h2" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  flame: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12.6 1.8c.7 3.3-.9 5-2.5 6.9-.5-1-.7-1.7-.6-2.8C6.3 8.3 4.6 11.2 4.6 14.3A7.400 7.400 0 0 0 12 21.900a7.400 7.400 0 0 0 7.400-7.600c0-5-4.200-7.400-6.800-12.500z"/><path fill="#fff3c2" d="M12.200 11.200c.3 2-2.900 3.200-2.900 5.900a2.800 2.800 0 0 0 5.600 0c0-2.200-1.700-3.400-2.700-5.900z"/></svg>',
+  scroll: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 2.500h11.500A2.500 2.500 0 0 1 20 5v2.500h-3V18a3.500 3.500 0 0 1-3.500 3.500h-8A2.500 2.500 0 0 1 3 19v-2h3z"/><path d="M9 7.500h5M9 11h5M9 14.500h3" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>',
   bolt: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M13.5 2L5 13.5h5.5L9 22l9-12h-5.6z"/></svg>',
 };
 
@@ -78,10 +80,10 @@ function pieceSummary(piece) {
 function cardIcon(id, thumbs) {
   const c = CARDS[id];
   if (c.tower) return `<img src="${thumbs.tower[c.tower] || ''}" alt="">`;
-  if (id === 'meteorMaster' || id === 'thunderMeteor') return ICONS.meteor;
+  if (id === 'meteorMaster' || id === 'thunderMeteor' || id === 'starfall') return ICONS.meteor;
   if (c.hero) return ICONS.sword;
   if (id === 'shield' || id === 'lastStand') return ICONS.shield;
-  if (id === 'interest' || id === 'bounty' || id === 'discount' || id === 'midas' || id === 'drummer') return ICONS.bank;
+  if (id === 'interest' || id === 'bounty' || id === 'discount' || id === 'midas' || id === 'goldenAge' || id === 'drummer') return ICONS.bank;
   if (id === 'possess' || id === 'ace') return ICONS.pilot;
   return ICONS.spark;
 }
@@ -238,10 +240,29 @@ export function createHud(thumbs, handlers) {
     }
     const c = CARDS[o.id];
     const have = game.has(o.id);
+    if (c.evo) {
+      return `<button class="opt bless evo" data-opt="${i}"><span class="key">${i + 1}</span><div class="opt-tag">카드 진화!</div>
+        <div class="opt-band"><div class="opt-art icon">${cardIcon(o.id, thumbs)}</div></div><div class="opt-name">${c.name}</div>
+        <div class="opt-desc">${c.desc}<br><b>${c.evo.map((x) => CARDS[x].name).join(' + ')}</b></div></button>`;
+    }
+    // Tell when this card is half of an evolution, louder when the other half is already held.
+    const ev = have ? null : evolutionOf(o.id);
+    const open = ev && (!CARDS[ev.other].tower || game.openTowers.includes(CARDS[ev.other].tower));
+    const evoLine = open ? `<div class="evo-hint ${game.has(ev.other) ? 'hot' : ''}">${game.has(ev.other) ? `고르면 「${CARDS[ev.id].name}」${/[가-힣]/.test(CARDS[ev.id].name.at(-1)) && ![0, 8].includes((CARDS[ev.id].name.at(-1).charCodeAt(0) - 0xac00) % 28) ? '으로' : '로'} 진화할 수 있어요` : `「${CARDS[ev.other].name}」${josa(CARDS[ev.other].name, '과', '와').slice(-1)} 모으면 진화`}</div>` : '';
     return `<button class="opt bless ${c.rare ? 'rare' : ''}" data-opt="${i}"><span class="key">${i + 1}</span><div class="opt-tag">${c.rare ? '희귀 축복' : '축복'}</div>
       <div class="opt-band"><div class="opt-art icon">${cardIcon(o.id, thumbs)}</div></div><div class="opt-name">${c.name}${have ? ` <small>${have + 1}번째</small>` : ''}</div>
-      <div class="opt-desc">${c.desc}</div></button>`;
+      <div class="opt-desc">${c.desc}</div>${evoLine}</button>`;
   }
+  function renderContract() {
+    const d = game && game.draft, el = $('contract');
+    el.hidden = !d || !d.contract;
+    if (el.hidden) return;
+    const c = d.contract, C = CONTRACTS[c.id];
+    el.classList.toggle('on', !!d.signed);
+    el.setAttribute('aria-pressed', String(!!d.signed));
+    el.innerHTML = `<span class="ic">${ICONS.scroll}</span><span class="ct"><b>위험 계약: ${C.name}</b><small>다음 라운드에 ${C.desc}. 하나도 놓치지 않으면 <em>${CONTRACT_REWARDS[c.reward].name(c.n)}</em></small></span><span class="cs">${d.signed ? '받아들였어요' : '받아들이기'}</span>`;
+  }
+  $('contract').addEventListener('click', () => { if (game && game.toggleContract()) { handlers.contract(game.draft.signed); renderContract(); } });
   function renderDraft(force = false) {
     const d = game && game.state === 'playing' ? game.draft : null;
     if (d !== shownDraft || force) {
@@ -249,10 +270,11 @@ export function createHud(thumbs, handlers) {
       shownDraft = d;
       if (d) {
         $('draftTitle').textContent = d.wave < 0 ? '출발 준비' : `라운드 ${d.wave + 1} 돌파!`;
-        $('draftSub').textContent = d.wave < 0 ? '첫 보상을 하나 고르세요' : `${lastBonus} · 보상을 하나 고르세요`;
+        $('draftSub').innerHTML = d.wave < 0 ? '첫 보상을 하나 고르세요' : `${lastBonus} · 보상을 하나 고르세요`;
         $('draftOpts').innerHTML = d.options.map(optionHtml).join('');
         $('draftReroll').innerHTML = `<span class="ic">${ICONS.rotate}</span>다시 뽑기 ${game.rerolls}`;
         $('draftReroll').disabled = game.rerolls <= 0;
+        renderContract();
       }
     }
     $('draft').hidden = !d || peeking;
@@ -433,21 +455,57 @@ export function createHud(thumbs, handlers) {
       } else if (ev.t === 'waveClear') {
         lastBonus = `라운드 보너스 +${ev.bonus}${ev.perfect ? ` · 완벽 방어${ev.streak > 1 ? ` ${ev.streak}연속` : ''} +${ev.perfect}` : ''}${ev.income ? ` · 등대 수입 +${ev.income}` : ''}`;
         bump('gold');
-      } else if (ev.t === 'leak') bump('lives', 'hurt');
+      } else if (ev.t === 'contractEnd') {
+        lastBonus += ev.ok ? ` · <b class="ok">계약 성공! ${CONTRACT_REWARDS[ev.contract.reward].name(ev.contract.n)}</b>` : ' · <b class="no">계약 실패</b>';
+      } else if (ev.t === 'feverReady') {
+        $('feverBtn').classList.add('pop');
+        if (!feverTold) { feverTold = true; toast(`열기가 가득 찼어요!<small>불꽃을 누르면${matchMedia('(pointer: coarse)').matches ? '' : '(G)'} 모두 빨라져요</small>`, 'heat', 2600); }
+      } else if (ev.t === 'fever') toast('폭주!<small>공격 속도 +60% · 골드 1.5배</small>', 'heat', 1500);
+      else if (ev.t === 'combo') { popCombo(); floatGold(ev.gold); }
+      else if (ev.t === 'leak') bump('lives', 'hurt');
       else if (ev.t === 'summon') toast(`${josa(ev.enemy?.def?.name || '보스', '이', '가')} 부하를 불러냈다!`, 'boss', 1800);
       else if (ev.t === 'enrage') toast(`${josa(ev.enemy.def.name, '이', '가')} 분노했다!<small>더 빨라졌어요</small>`, 'boss', 1800);
       else if (ev.t === 'heroNoTarget') toast('스킬을 쓸 적이 없어요', '', 1000);
       else if (ev.t === 'heroPlace') toast(`${ev.hero.def.name} 등장!<small>${ev.hero.def.skill.name}: H</small>`, 'bless', 1800);
       else if (ev.t === 'sell') soldDealt.push({ type: ev.tower.type, dealt: ev.tower.dealt, kills: ev.tower.kills });
       else if (ev.t === 'chosen' && ev.option) {
-        if (ev.option.kind === 'card') toast(`${CARDS[ev.option.id].name}<small>${CARDS[ev.option.id].desc}</small>`, 'bless', 2400);
+        if (ev.option.kind === 'card' && CARDS[ev.option.id].evo) toast(`<span class="evo-pop">${cardIcon(ev.option.id, thumbs)}</span>${CARDS[ev.option.id].name}<small>${CARDS[ev.option.id].desc}</small>`, 'evolve', 3200);
+        else if (ev.option.kind === 'card') toast(`${CARDS[ev.option.id].name}<small>${CARDS[ev.option.id].desc}</small>`, 'bless', 2400);
         else toast('땅 조각을 얻었어요<small>아래에서 골라 섬에 붙이세요</small>', '', 2000);
       }
     }
   }
 
+  // ---- Fever gauge and combo ----
+  let feverTold = false;
+  $('feverBtn').addEventListener('click', () => handlers.fever());
+  function popCombo() { const el = $('combo'); el.classList.remove('big'); void el.offsetWidth; el.classList.add('big'); }
+  function floatGold(n) { const el = document.createElement('i'); el.className = 'combo-gold'; el.textContent = `+${n} 골드`; $('combo').append(el); setTimeout(() => el.remove(), 1100); }
+  function updateFever() {
+    const on = game.feverT > 0, b = $('feverBtn');
+    const fill = Math.round((on ? Math.min(1, game.feverT / FEVER.time) : game.heat) * 100);
+    if (cache.fill !== fill) { cache.fill = fill; b.style.setProperty('--p', `${fill}%`); }
+    const st = on ? 'on' : game.heat >= 1 ? 'ready' : '';
+    if (cache.fever !== st) {
+      cache.fever = st;
+      b.className = `fever ${st}`;
+      $('feverGlow').hidden = !on;
+      $('hud').classList.toggle('in-fever', on);
+    }
+    setText('feverText', on ? `${Math.ceil(game.feverT)}초` : st ? '폭주!' : '열기');
+    const n = game.combo >= 5 ? game.combo : 0;
+    if (cache.combo !== n) {
+      const el = $('combo');
+      el.hidden = !n;
+      if (n) $('comboN').textContent = n;
+      el.classList.toggle('hot', n >= 30);
+      cache.combo = n;
+    }
+  }
+
   function update() {
     if (!game) return;
+    updateFever();
     setText('lives', String(game.lives));
     setText('gold', String(game.gold));
     setText('waveNo', String(Math.max(0, game.waveIndex + 1)));
@@ -527,10 +585,11 @@ export function createHud(thumbs, handlers) {
       build.querySelector('.pieces-div').hidden = game.pieces.length === 0;
     }
 
-    const mk = Object.entries(game.mods).map(([k, v]) => k + v).join(',');
+    const K = game.contract;
+    const mk = Object.entries(game.mods).map(([k, v]) => k + v).join(',') + (K ? K.id + K.wave : '');
     if (cache.mods !== mk) {
       cache.mods = mk;
-      $('mods').innerHTML = Object.entries(game.mods).map(([id, n]) => `<span class="mod ${CARDS[id].rare ? 'rare' : ''}" title="${CARDS[id].name}: ${CARDS[id].desc}"><span class="mi">${cardIcon(id, thumbs)}</span>${CARDS[id].name}${n > 1 ? ` ×${n}` : ''}</span>`).join('');
+      $('mods').innerHTML = (K ? `<span class="mod deal" title="${CONTRACTS[K.id].desc}"><span class="mi">${ICONS.scroll}</span>${CONTRACTS[K.id].name}</span>` : '') + Object.entries(game.mods).map(([id, n]) => `<span class="mod ${CARDS[id].evo ? 'evo' : CARDS[id].rare ? 'rare' : ''}" title="${CARDS[id].name}: ${CARDS[id].desc}"><span class="mi">${cardIcon(id, thumbs)}</span>${CARDS[id].name}${n > 1 ? ` ×${n}` : ''}</span>`).join('');
     }
 
     renderDraft();
@@ -924,7 +983,7 @@ export function createHud(thumbs, handlers) {
       body.innerHTML = missionsHtml(ICONS);
     } else if (kind === 'codex') {
       $('sheetTitle').textContent = '도감';
-      body.innerHTML = codexHtml(ICONS, thumbs, codexTab);
+      body.innerHTML = codexHtml(ICONS, thumbs, codexTab, cardIcon);
     } else if (kind === 'settings') {
       $('sheetTitle').textContent = '설정';
       body.innerHTML = '';
@@ -1018,7 +1077,7 @@ export function createHud(thumbs, handlers) {
       renderWallet();
     } else if (sheetKind === 'codex') {
       const b = e.target.closest('[data-codex]');
-      if (b) { codexTab = b.dataset.codex; handlers.click(); $('sheetBody').innerHTML = codexHtml(ICONS, thumbs, codexTab); }
+      if (b) { codexTab = b.dataset.codex; handlers.click(); $('sheetBody').innerHTML = codexHtml(ICONS, thumbs, codexTab, cardIcon); }
     }
   });
   $('heroBtn').addEventListener('click', () => openSheet('heroes'));
@@ -1083,7 +1142,7 @@ export function createHud(thumbs, handlers) {
     $('endStats').innerHTML = [
       ['섬', g.mapName], ['모드', g.mode === 'stage' ? `스테이지 ${g.stage}` : MODES[g.mode].name],
       ['막은 라운드', endless ? `${g.cleared}` : `${g.cleared}/${g.totalWaves}`],
-      ['남은 생명', `${g.lives}/${g.maxLives}`], ['처치', g.kills.toLocaleString('ko-KR')], ['게임 시간', `${min}:${String(sec).padStart(2, '0')}`],
+      ['남은 생명', `${g.lives}/${g.maxLives}`], ['처치', g.kills.toLocaleString('ko-KR')], ['최고 연속 처치', g.tally.bestCombo], ['게임 시간', `${min}:${String(sec).padStart(2, '0')}`],
     ].map(([k, v]) => `<div>${k}<b>${esc(v)}</b></div>`).join('');
     const rw = [];
     if (reward) {
@@ -1125,7 +1184,8 @@ export function createHud(thumbs, handlers) {
 
   return {
     attach(g, opts = {}) {
-      game = g; selected = null; placing = null; panelKey = ''; shownDraft = null; peeking = false; soldDealt = [];
+      game = g; selected = null; placing = null; panelKey = ''; shownDraft = null; peeking = false; soldDealt = []; feverTold = false;
+      $('combo').hidden = true; $('feverGlow').hidden = true;
       Object.keys(cache).forEach((k) => delete cache[k]);
       $('panel').hidden = true; $('panel').classList.remove('expanded'); $('pMore').textContent = '자세히 보기';
       $('draft').hidden = true; $('draftBack').hidden = true; $('mods').innerHTML = ''; $('bossIntro').hidden = true; hint('');

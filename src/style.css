@@ -1012,3 +1012,73 @@ button.chip:focus-visible { outline: 3px solid var(--sky); outline-offset: 2px; 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Fever, combo, evolutions, contracts ---------- */
+.fever-box { position: absolute; left: 14px; bottom: 156px; display: flex; align-items: center; gap: 12px; pointer-events: none; z-index: 2; }
+.fever {
+  --p: 0%; pointer-events: auto; position: relative; width: 82px; height: 82px; border-radius: 50%; cursor: pointer; padding: 0; color: #a9b2cf; isolation: isolate;
+  border: 3px solid var(--ink); box-shadow: var(--shadow); font-family: var(--title); background: conic-gradient(#ff7a2a var(--p), #dfe5f5 0);
+  display: grid; place-content: center; justify-items: center; transition: transform .1s;
+}
+.fever::before { content: ''; position: absolute; inset: 8px; border-radius: 50%; background: var(--paper); z-index: -1; }
+.fever .ic { width: 34px; height: 34px; }
+.fever b { font: 14px/1 var(--title); color: var(--ink-2); }
+.fever:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
+.fever:focus-visible { outline: 3px solid var(--sky); outline-offset: 3px; }
+.fever.ready { color: #ff5a1f; animation: feverReady .7s ease-in-out infinite alternate; }
+.fever.ready::before { background: var(--sun); } .fever.ready b, .fever.on b { color: var(--ink); }
+.fever.on { color: #fff; } .fever.on::before { background: #ff7a2a; } .fever.on b { color: #fff; }
+@keyframes feverReady { to { transform: scale(1.1); box-shadow: var(--shadow), 0 0 0 9px rgba(255, 150, 40, .4); } }
+.fever-glow { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 90px 18px rgba(255, 122, 30, .6); animation: glow .5s ease-in-out infinite alternate; }
+@keyframes glow { to { opacity: .6; } }
+.combo { position: relative; color: #fff; font: 15px/1 var(--title); text-shadow: 0 2px 0 var(--ink), 0 0 3px var(--ink); }
+.combo b { display: block; font: 44px/1 var(--title); -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; text-shadow: 0 3px 0 var(--ink); }
+.combo.hot b { color: #ffc72c; }
+.combo.big b { animation: comboPop .45s; }
+@keyframes comboPop { 40% { transform: scale(1.5) rotate(-5deg); } }
+.combo-gold { position: absolute; left: 0; top: -24px; white-space: nowrap; font: 20px/1 var(--title); color: #ffd84a; animation: comboGold 1.1s both; }
+@keyframes comboGold { from { transform: translateY(12px); opacity: 0; } 25% { opacity: 1; } to { transform: translateY(-20px); opacity: 0; } }
+body.cine .fever-glow, body.cine .fever-box, #hud:has(#draft:not([hidden])) .fever-box { display: none; }
+.mods { max-height: calc(100% - 340px); }
+.mod.evo { background: linear-gradient(90deg, #efe2ff, #fff1c9); }
+.mod.deal { background: var(--coral); color: #fff; } .mod.deal .mi { color: var(--coral); background: #fff; padding: 3px; }
+.toast.heat { color: #ffd08a; }
+.toast.evolve { color: #ffe9a8; }
+.evo-pop { display: block; width: 130px; height: 130px; margin: 0 auto 8px; animation: evoPop .7s cubic-bezier(.2, 1.6, .4, 1) both; filter: drop-shadow(0 0 22px #ffd84a) drop-shadow(0 4px 0 var(--ink)); }
+.evo-pop img, .evo-pop svg { width: 100%; height: 100%; object-fit: contain; }
+@keyframes evoPop { from { transform: scale(.2) rotate(-25deg); opacity: 0; } }
+.opt.evo { animation: optIn .35s backwards, evoGlow 1s .4s ease-in-out infinite alternate; }
+@keyframes evoGlow { to { box-shadow: 0 6px 0 var(--ink), 0 0 0 7px rgba(255, 199, 44, .75), 0 0 40px 8px rgba(190, 120, 255, .8); } }
+.opt.evo .opt-band { background: linear-gradient(135deg, #7a4cf0, #ff8a5a 60%, #ffc72c); }
+.opt.evo .opt-tag { background: var(--sun); }
+.evo-hint { font: 13px/1.3 var(--title); color: #6a45c9; background: #f1eaff; border-radius: 99px; padding: 5px 11px; margin: 2px 10px 0; }
+.evo-hint.hot { background: var(--sun); color: var(--ink); }
+.draft-sub b { font-weight: 400; font-family: var(--title); } .draft-sub .ok { color: #ffe27a; } .draft-sub .no { color: #ffb3ad; }
+.contract {
+  display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 12px; width: 100%; margin-top: 20px; padding: 10px 14px; text-align: left; cursor: pointer; color: var(--ink);
+  font: inherit; background: #ffe9e6; border: 3px dashed var(--coral); border-radius: 18px; transition: background .15s;
+}
+.contract .ic { width: 32px; height: 32px; color: var(--coral); }
+.contract b { font: 18px/1.2 var(--title); display: block; }
+.contract small { font-size: 13.5px; color: var(--ink-2); line-height: 1.4; } .contract em { font: 14px var(--title); color: #a3321f; }
+.contract .cs { font: 16px/1 var(--title); background: var(--paper); border: 2.5px solid var(--ink); border-radius: 12px; padding: 10px 13px; box-shadow: 0 3px 0 var(--ink); white-space: nowrap; }
+.contract:hover { background: #ffdcd7; } .contract:focus-visible { outline: 3px solid var(--sun); outline-offset: 3px; }
+.contract.on { border-style: solid; background: #ffd0ca; } .contract.on .cs { background: var(--coral); color: #fff; }
+.cx .evo-art { width: 56px; height: 56px; display: grid; place-items: center; } .cx .evo-art img, .cx .evo-art svg { width: 100%; height: 100%; object-fit: contain; }
+.evo-from { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; font: 13px/1 var(--title); } .evo-from i { font-style: normal; color: var(--muted); }
+.evo-part { display: inline-flex; align-items: center; gap: 4px; background: var(--paper-2); border-radius: 99px; padding: 3px 9px 3px 3px; }
+.evo-part .mi { width: 20px; height: 20px; } .evo-part img, .evo-part svg { width: 100%; height: 100%; object-fit: contain; }
+@media (max-width: 760px) {
+  .fever-box { left: 8px; bottom: 112px; gap: 8px; }
+  .fever { width: 64px; height: 64px; } .fever::before { inset: 6px; } .fever .ic { width: 27px; height: 27px; } .fever b { font-size: 12px; }
+  .combo b { font-size: 32px; } .combo { font-size: 12px; }
+  #hud:has(.panel:not([hidden])) .fever-box { display: none; }
+  .evo-pop { width: 90px; height: 90px; }
+  .evo-hint { grid-column: 2; margin: 0 0 9px; justify-self: start; font-size: 12px; padding: 4px 9px; }
+  .opt:has(.evo-hint) .opt-band { grid-row: 1 / 4; }
+  .contract { grid-template-columns: 1fr auto; margin-top: 12px; padding: 8px 10px; gap: 8px; } .contract > .ic { display: none; }
+  .contract b { font-size: 16px; } .contract small { font-size: 12.5px; } .contract .cs { font-size: 14px; padding: 9px 10px; }
+}
+body.possessing .fever-box { bottom: 84px; left: 16px; }
+@media (max-width: 760px) { body.possessing .fever-box { bottom: 140px; left: 8px; } }
+@media (max-width: 760px) { .toast { width: 94vw; } .toast small { white-space: normal; font-size: 14px; line-height: 1.35; margin-left: auto; margin-right: auto; max-width: 300px; } }

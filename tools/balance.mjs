@@ -5,7 +5,7 @@
 //   HARD=1 plays the nightmare version, PERKS=0 leaves the constellations empty.
 //   HERO=id:level:stars to fix the hero (default: one that grows with the stage), SKILL=1,0.6
 import { Game } from '../src/game/sim.js';
-import { TOWER_ORDER, TOWERS, TOWER_UNLOCK, ENEMIES } from '../src/game/data.js';
+import { TOWER_ORDER, TOWERS, TOWER_UNLOCK, ENEMIES, EVOLUTIONS } from '../src/game/data.js';
 import { towerStats } from '../src/game/upgrades.js';
 import { GRID_W, GRID_H, tileToWorld } from '../src/game/map.js';
 import { perkNext } from '../src/game/perks.js';
@@ -38,9 +38,13 @@ function power(type, pa, pb) {
   return p;
 }
 
+// CONTRACTS=0 never signs, FEVER=0 never uses the fever.
 function draft(g) {
   const opts = g.draft.options;
-  let pick = -1;
+  // Sign when the last rounds went well.
+  if (g.draft.contract && process.env.CONTRACTS !== '0' && g.streak >= 2 && g.lives > g.maxLives * 0.5) g.toggleContract();
+  let pick = opts.findIndex((o) => o.kind === 'card' && EVOLUTIONS.includes(o.id));
+  if (pick >= 0) { g.choose(pick); return; }
   if (g.waveIndex % 2 === 0 || !opts.some((o) => o.kind === 'card')) {
     let best = 0;
     opts.forEach((o, i) => { if (o.kind === 'piece' && o.cells.length > best) { best = o.cells.length; pick = i; } });
@@ -167,6 +171,7 @@ export function play(stage, skill) {
       }
       if (best && Math.random() < skill) best.act();
       if (g.waveIndex < 0 && g.towers.length >= 1 && g.time > 4) g.startNextWave();
+      if (process.env.FEVER !== '0' && g.enemies.length > 7) g.startFever();
       if (g.meteorCd <= 0 && g.enemies.length > 6) {
         const e = g.enemies[Math.floor(g.enemies.length / 2)];
         g.castMeteor(e.pos.x, e.pos.z);
@@ -179,7 +184,7 @@ export function play(stage, skill) {
   }
   const spent = g.towers.reduce((a, t) => a + t.spent, 0);
   const t4 = g.towers.filter((t) => t.ultimate).length;
-  return { state: g.state, wave: g.waveIndex + 1, of: g.totalWaves, lives: g.lives, towers: g.towers.length, t4, spent, hero: hero?.id, heroDealt: Math.round(g.hero?.dealt || 0), towerDealt: Math.round(g.towers.reduce((a, t) => a + t.dealt, 0)) };
+  return { evolved: g.tally.evolved, contracts: g.tally.contracts, fevers: g.tally.fevers, combo: g.tally.bestCombo, state: g.state, wave: g.waveIndex + 1, of: g.totalWaves, lives: g.lives, towers: g.towers.length, t4, spent, hero: hero?.id, heroDealt: Math.round(g.hero?.dealt || 0), towerDealt: Math.round(g.towers.reduce((a, t) => a + t.dealt, 0)) };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -195,7 +200,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const won = res.filter((r) => r.state === 'won');
       const avgLives = (won.reduce((a, r) => a + r.lives, 0) / Math.max(1, wins)).toFixed(1);
       const heroShare = (res.reduce((a, r) => a + r.heroDealt / Math.max(1, r.heroDealt + r.towerDealt), 0) / runs * 100).toFixed(0);
-      console.log(`stage ${String(n).padStart(2)} (${res[0].of} rounds) skill=${skill}  wins ${wins}/${runs}  avgWave ${avgWave}  lives(won) ${avgLives}  hero ${heroShare}%  t4 ${(res.reduce((a, r) => a + r.t4, 0) / runs).toFixed(1)}  spent ${Math.round(res.reduce((a, r) => a + r.spent, 0) / runs)}`);
+      const avg = (k) => (res.reduce((a, r) => a + r[k], 0) / runs).toFixed(1);
+      console.log(`stage ${String(n).padStart(2)} (${res[0].of} rounds) skill=${skill}  wins ${wins}/${runs}  avgWave ${avgWave}  lives(won) ${avgLives}  hero ${heroShare}%  evo ${avg('evolved')}  contracts ${avg('contracts')}  fevers ${avg('fevers')}  combo ${avg('combo')}  t4 ${(res.reduce((a, r) => a + r.t4, 0) / runs).toFixed(1)}  spent ${Math.round(res.reduce((a, r) => a + r.spent, 0) / runs)}`);
     }
   }
 }
