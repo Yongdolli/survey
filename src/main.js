@@ -5,7 +5,7 @@ import { loadAssets } from './render/assets.js';
 import { buildIsland } from './render/island.js';
 import { createEffects } from './render/effects.js';
 import { createView } from './render/view.js';
-import { makeThumbnails } from './render/thumbs.js';
+import thumbs from './assets/thumbs.json'; // portraits, made by `npm run thumbs`
 import { createHud, loadSettings, josa } from './ui/hud.js';
 import { createAudio } from './audio.js';
 import { Game } from './game/sim.js';
@@ -15,13 +15,15 @@ import { progress, submitScore, topScores } from './progress.js';
 import { stageOf } from './game/stages.js';
 
 const canvas = document.getElementById('c');
-await loadAssets();
+await loadAssets().catch((err) => {
+  document.querySelector('.load-text').textContent = '이 브라우저에서는 게임을 열 수 없어요. 브라우저를 최신으로 업데이트해 주세요.';
+  throw err;
+});
 const ctx = createScene(canvas);
 const island = buildIsland(ctx.scene);
 const fx = createEffects(ctx.scene, ctx.camera, ctx.renderer, document.getElementById('overlay'));
 const audio = createAudio();
 const view = createView(ctx, island, fx, audio);
-const thumbs = makeThumbnails();
 
 let game = null;
 let runOpts = { mode: 'stage', stage: 1, map: 'meadow' };
@@ -173,16 +175,28 @@ function syncAudioUi() {
 }
 syncAudioUi();
 
-// Automatic quality: when frames stay slow for a few seconds, step down once.
-let autoTier = 0, slowFor = 0, settingsNow = {};
-function watchSpeed(dt) {
-  if (settingsNow.quality !== 'auto' || autoTier >= 2 || document.hidden) return;
-  slowFor = dt > 1 / 32 ? slowFor + dt : Math.max(0, slowFor - dt * 2);
-  if (slowFor > 3) { autoTier++; slowFor = 0; ctx.setQuality(autoTier === 1 ? 'mid' : 'low'); }
+// Automatic quality: when frames stay slow, step down until they are smooth. The level that
+// worked is remembered; the next visit starts one step above it, in case the slowness was a fluke.
+const TIERS = ['high', 'good', 'mid', 'low', 'min'], TIER_KEY = 'skyisle-tier';
+let autoTier = 0, slowFor = 0, settle = 1.5, settingsNow = {};
+function useQuality(q) { ctx.setQuality(q); fx.resize(); }
+function watchSpeed(raw) {
+  if (settingsNow.quality !== 'auto' || autoTier >= TIERS.length - 1 || document.hidden || raw > 0.5) return;
+  if (settle > 0) { settle -= raw; return; }
+  slowFor = raw > 1 / 45 ? slowFor + raw : Math.max(0, slowFor - raw * 2);
+  if (slowFor < 1.5) return;
+  autoTier += raw > 1 / 20 ? 2 : 1;
+  autoTier = Math.min(autoTier, TIERS.length - 1);
+  slowFor = 0; settle = 1;
+  useQuality(TIERS[autoTier]);
+  try { localStorage.setItem(TIER_KEY, String(autoTier)); } catch { /* storage may be blocked */ }
 }
 function applySettings(s) {
-  autoTier = 0; slowFor = 0;
-  ctx.setQuality(s.quality === 'auto' ? 'high' : s.quality);
+  if (s.quality !== settingsNow.quality) {
+    slowFor = 0; settle = 1.5; autoTier = 0;
+    if (!settingsNow.quality) try { autoTier = Math.min(TIERS.length - 1, Math.max(0, (Number(localStorage.getItem(TIER_KEY)) || 0) - 1)); } catch { /* same */ }
+    useQuality(s.quality === 'auto' ? TIERS[autoTier] : s.quality);
+  }
   settingsNow = s;
   ctx.setShake(s.shake);
   view.setNumbers(s.numbers);
@@ -761,9 +775,11 @@ addEventListener('keydown', (e) => {
 // ---------- Main loop ----------
 let last = performance.now();
 let time = 0;
+let warm = true; // still compiling models in the background
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const raw = (now - last) / 1000;
+  const dt = Math.min(0.05, raw);
   last = now;
   time += dt;
 
@@ -819,10 +835,10 @@ function frame(now) {
     if (saveIn <= 0 && !paused) { saveIn = 2; progress.saveRun(game); }
     // Optional: call the next round as soon as nothing is waiting for the player.
     if (settingsNow.auto && !paused && game.waveIndex >= 0 && game.countdown != null && game.countdown < 15 && !placing && !selected && !game.draft && !game.pieces.length && !hud.sheetOpen()) game.startNextWave(true);
-    watchSpeed(dt);
     hud.update();
     ctx.setTimeOfDay(dayPhase(game));
   }
+  if (warm) warm = view.warmNext(); else watchSpeed(raw);
   island.setTime(ctx.timeOfDay);
   updateCine(dt);
   updatePossessCamera(dt);

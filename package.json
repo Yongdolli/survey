@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build && node tools/inline.mjs",
     "preview": "vite preview",
-    "balance": "node tools/balance.mjs"
+    "balance": "node tools/balance.mjs",
+    "thumbs": "node tools/bake-thumbs.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

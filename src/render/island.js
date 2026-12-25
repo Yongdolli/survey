@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GRID_W, GRID_H, tileToWorld, rng } from '../game/map.js';
 import { TILE } from '../game/data.js';
+import { bake } from './bake.js';
 import { geometry, mats } from './assets.js';
 
 function colored(geo, color) {
@@ -50,7 +51,7 @@ function makeRockGeometry(seed, height) {
 export function buildIsland(scene) {
   const root = new THREE.Group();
   scene.add(root);
-  const vc = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
+  const vc = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const CAP = GRID_W * GRID_H;
 
   // ----- Land tiles (instanced Kenney tiles; route cells use the dirt tile) -----
@@ -68,10 +69,10 @@ export function buildIsland(scene) {
   const path = new THREE.InstancedMesh(pathGeo, mats.road, CAP);
   path.receiveShadow = true;
   const dirtGeo = new THREE.BoxGeometry(TILE * 0.995, 0.45, TILE * 0.995).translate(0, -0.5, 0);
-  const dirt = new THREE.InstancedMesh(dirtGeo, new THREE.MeshStandardMaterial({ color: '#b87448', roughness: 1, flatShading: true }), CAP);
+  const dirt = new THREE.InstancedMesh(dirtGeo, new THREE.MeshLambertMaterial({ color: '#b87448', flatShading: true }), CAP);
   dirt.receiveShadow = true;
   const rockGeos = [makeRockGeometry(1, 2.4), makeRockGeometry(2, 3.6), makeRockGeometry(3, 5)];
-  const rocks = rockGeos.map((g) => { const m = new THREE.InstancedMesh(g, vc, CAP); m.castShadow = true; return m; });
+  const rocks = rockGeos.map((g) => { return new THREE.InstancedMesh(g, vc, CAP); }); // under the island: nothing below to shade
   root.add(grass, path, dirt, ...rocks);
 
   // Feature dressing
@@ -89,7 +90,7 @@ export function buildIsland(scene) {
   const blade = new THREE.ConeGeometry(0.06, 0.45, 3).translate(0, 0.22, 0);
   const tuftGeo = mergeGeometries([blade.clone().rotateZ(0.25), blade.clone().rotateZ(-0.25).translate(0.08, 0, 0), blade.clone().translate(0.04, 0.04, 0.06)]);
   const windTime = { value: 0 };
-  const tuftMat = new THREE.MeshStandardMaterial({ color: '#4f9a3a', flatShading: true });
+  const tuftMat = new THREE.MeshLambertMaterial({ color: '#4f9a3a', flatShading: true });
   tuftMat.onBeforeCompile = (sh) => {
     sh.uniforms.windTime = windTime;
     sh.vertexShader = 'uniform float windTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -99,7 +100,7 @@ export function buildIsland(scene) {
       transformed.z += sway * 0.1 * max(position.y, 0.0);`);
   };
   const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, CAP * 5);
-  const flowers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.09, 0), new THREE.MeshStandardMaterial({ color: '#ffffff', flatShading: true, emissive: '#222', roughness: 0.6 }), CAP * 2);
+  const flowers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.09, 0), new THREE.MeshLambertMaterial({ color: '#ffffff', flatShading: true, emissive: '#222' }), CAP * 2);
   root.add(swamp, vein, wind, ...trees, stones, tufts, flowers);
 
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), eul = new THREE.Euler();
@@ -204,7 +205,7 @@ export function buildIsland(scene) {
     for (const m of [grass, dirt, swamp, vein, wind, tufts, flowers]) m.instanceMatrix.needsUpdate = true;
     if (grass.instanceColor) grass.instanceColor.needsUpdate = true;
     if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
-    for (const m of [grass, path, dirt, stones, ...rocks, ...trees, swamp, vein, wind, tufts, flowers]) m.computeBoundingSphere();
+    for (const m of [grass, path, dirt, stones, ...rocks, ...trees, swamp, vein, wind, tufts, flowers]) { m.visible = m.count > 0; m.computeBoundingSphere(); }
   }
 
   function placeLandmarks(board) {
@@ -242,7 +243,7 @@ export function buildIsland(scene) {
   }
 
   // ----- Clouds: smooth puffs shaded by height, so they stay soft from every side -----
-  const puff = (r, x, y, z) => new THREE.IcosahedronGeometry(r, 3).translate(x, y, z);
+  const puff = (r, x, y, z) => new THREE.IcosahedronGeometry(r, 2).translate(x, y, z);
   const cloudGeos = [
     mergeGeometries([puff(2.2, 0, 0.3, 0), puff(1.7, 2.3, -0.2, 0.4), puff(1.5, -2.2, -0.3, -0.2), puff(1.2, 0.8, 1.3, -0.7), puff(1.1, 3.8, -0.6, 0), puff(0.9, -3.6, -0.7, 0.3)]),
     mergeGeometries([puff(1.9, 0, 0, 0), puff(1.4, 1.9, -0.1, -0.5), puff(1.6, -1.7, 0.3, 0.4), puff(1.0, -3.1, -0.4, 0)]),
@@ -327,12 +328,14 @@ export function buildIsland(scene) {
 
   // ----- Enemy portal -----
   const portal = new THREE.Group();
-  const stone = new THREE.MeshStandardMaterial({ color: '#6f6878', flatShading: true, roughness: 0.9 });
+  const stone = new THREE.MeshLambertMaterial({ color: '#6f6878', flatShading: true });
   const pillarG = jitter(new THREE.BoxGeometry(0.7, 4.0, 0.7, 1, 3, 1), 0.1, 51);
   const p1 = new THREE.Mesh(pillarG, stone); p1.position.set(0, 2.0, -1.6);
   const p2 = new THREE.Mesh(pillarG, stone); p2.position.set(0, 2.0, 1.6);
   const lintel = new THREE.Mesh(jitter(new THREE.BoxGeometry(0.9, 0.7, 4.3, 1, 1, 3), 0.1, 52), stone); lintel.position.y = 4.15;
-  [p1, p2, lintel].forEach((m) => { m.castShadow = true; portal.add(m); });
+  const arch = new THREE.Group();
+  [p1, p2, lintel].forEach((m) => { m.castShadow = true; arch.add(m); });
+  portal.add(bake(arch));
   const swirlMat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
     uniforms: { time: { value: 0 } },
@@ -363,18 +366,22 @@ export function buildIsland(scene) {
   const base1 = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.45, 8), plinthMat); base1.position.y = 0.22;
   const base2 = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, 0.5, 8), plinthMat); base2.position.y = 0.67;
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.07, 6, 24), goldMat); ring.rotation.x = Math.PI / 2; ring.position.y = 0.95;
-  [base1, base2, ring].forEach((m) => { m.castShadow = true; m.receiveShadow = true; crystal.add(m); });
+  const plinth = new THREE.Group();
+  [base1, base2, ring].forEach((m) => { m.castShadow = true; m.receiveShadow = true; plinth.add(m); });
+  crystal.add(bake(plinth));
   const gemMat = new THREE.MeshStandardMaterial({ color: '#8fe9ff', emissive: '#2fc4ff', emissiveIntensity: 0.8, flatShading: true, roughness: 0.15, metalness: 0.1 });
   const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.75, 0).scale(1, 1.9, 1), gemMat);
   gem.position.y = 2.6;
   gem.castShadow = true;
   crystal.add(gem);
-  const shards = [];
+  const shards = new THREE.Group();
   for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
     const sh = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0).scale(1, 1.8, 1), gemMat);
-    crystal.add(sh);
-    shards.push(sh);
+    sh.position.set(Math.cos(a) * 1.3, Math.sin(i * 1.9) * 0.2, Math.sin(a) * 1.3);
+    shards.add(sh);
   }
+  crystal.add(bake(shards));
   const crystalLight = new THREE.PointLight('#5fd6ff', 22, 14, 1.5);
   crystalLight.position.y = 2.6;
   crystal.add(crystalLight);
@@ -413,15 +420,17 @@ export function buildIsland(scene) {
   const br = rng(77);
   for (let i = 0; i < 7; i++) {
     const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.6, 4).rotateX(Math.PI / 2), birdMat);
-    const wl = new THREE.Mesh(wingGeo, birdMat), wr = new THREE.Mesh(wingGeo, birdMat);
+    const wl = new THREE.Object3D(), wr = new THREE.Object3D();
     wr.scale.x = -1;
-    g.add(body, wl, wr);
+    g.add(wl, wr);
     g.userData = { r: 18 + br() * 14, h: 7 + br() * 8, speed: (0.12 + br() * 0.08) * (i % 3 ? 1 : -1), phase: br() * 6.28, wl, wr };
     g.scale.setScalar(0.9 + br() * 0.5);
     birds.push(g);
-    scene.add(g);
   }
+  const birdBodies = new THREE.InstancedMesh(new THREE.ConeGeometry(0.12, 0.6, 4).rotateX(Math.PI / 2), birdMat, birds.length);
+  const birdWings = new THREE.InstancedMesh(wingGeo, birdMat, birds.length * 2);
+  birdBodies.frustumCulled = birdWings.frustumCulled = false;
+  scene.add(birdBodies, birdWings);
 
   // ----- Banners beside the crystal -----
   const flags = [];
@@ -474,14 +483,19 @@ export function buildIsland(scene) {
       fallGeo.attributes.position.needsUpdate = true;
     }
     fallMat.uniforms.time.value = time;
-    for (const b of birds) {
+    birds.forEach((b, i) => {
       const u = b.userData;
       const a = time * u.speed + u.phase;
       b.position.set(Math.cos(a) * u.r, u.h + Math.sin(time * 0.7 + u.phase) * 1.2, Math.sin(a) * u.r);
       b.rotation.y = -a + (u.speed > 0 ? Math.PI : 0);
       const f = Math.sin(time * 9 + u.phase) * 0.7;
       u.wl.rotation.z = f; u.wr.rotation.z = -f;
-    }
+      b.updateMatrixWorld();
+      birdBodies.setMatrixAt(i, b.matrixWorld);
+      birdWings.setMatrixAt(i * 2, u.wl.matrixWorld);
+      birdWings.setMatrixAt(i * 2 + 1, u.wr.matrixWorld);
+    });
+    birdBodies.instanceMatrix.needsUpdate = birdWings.instanceMatrix.needsUpdate = true;
     for (const f of flags) {
       const { cloth, base } = f.userData;
       const pos = cloth.geometry.attributes.position;
@@ -498,11 +512,8 @@ export function buildIsland(scene) {
     for (const g of islets) g.position.y = g.userData.y + Math.sin(time * 0.5 + g.userData.phase) * 0.6;
     gem.position.y = 2.6 + Math.sin(time * 1.6) * 0.2;
     gem.rotation.y += dt * 0.7;
-    shards.forEach((sh, i) => {
-      const a = time * 0.9 + (i / shards.length) * Math.PI * 2;
-      sh.position.set(Math.cos(a) * 1.3, 2.5 + Math.sin(time * 2 + i) * 0.3, Math.sin(a) * 1.3);
-      sh.rotation.y += dt * 2;
-    });
+    shards.rotation.y = -time * 0.9;
+    shards.position.y = 2.5 + Math.sin(time * 2) * 0.25;
     const flicker = health < 0.35 ? 0.6 + Math.random() * 0.4 : 1;
     gemMat.emissiveIntensity = (0.25 + 0.55 * health) * flicker;
     crystalLight.intensity = (6 + 16 * health) * flicker;

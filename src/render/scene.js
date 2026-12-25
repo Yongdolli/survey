@@ -143,22 +143,39 @@ export function createScene(canvas) {
   }
 
   // ---- Quality ----
+  // Each step costs clearly less than the one before. 'auto' in the settings walks down this list.
+  const LEVELS = {
+    high: { ratio: mobile ? 1.5 : 2, pixels: 3.2e6, shadow: mobile ? 1024 : 2048, bloom: true },
+    good: { ratio: 1.25, pixels: 1.8e6, shadow: 1024, bloom: true },
+    mid: { ratio: 1, pixels: 1.2e6, shadow: 1024, bloom: true, plainEdges: true },
+    low: { ratio: 1, pixels: 0.9e6, shadow: 0, bloom: false, plainEdges: true },
+    min: { ratio: 0.75, pixels: 0.5e6, shadow: 0, bloom: false, plainEdges: true },
+  };
   let quality = 'high';
   function setQuality(q) {
     quality = q;
-    const low = q === 'low', mid = q === 'mid';
-    renderer.setPixelRatio(low || mid ? 1 : Math.min(devicePixelRatio, mobile ? 1.5 : 2));
-    sun.castShadow = !low;
-    bloom.enabled = !low;
-    if (smaa) smaa.enabled = q === 'high';
+    const L = LEVELS[q];
+    sun.castShadow = L.shadow > 0;
+    if (L.shadow && sun.shadow.mapSize.x !== L.shadow) {
+      sun.shadow.mapSize.set(L.shadow, L.shadow);
+      if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+    }
+    bloom.enabled = L.bloom;
     resize();
   }
 
   function resize() {
     const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
+    // Large screens are drawn at a little under full sharpness instead of dropping frames.
+    const L = LEVELS[quality];
+    const ratio = Math.min(devicePixelRatio, L.ratio, Math.sqrt(L.pixels / (w * h)));
+    if (smaa) smaa.enabled = !L.plainEdges && ratio < 1.6; // finer pixels hide the jaggies by themselves
+    renderer.setPixelRatio(ratio);
     renderer.setSize(w, h, false);
+    composer.setPixelRatio(ratio);
     composer.setSize(w, h);
-    bloom.resolution.set(w / 2, h / 2);
+    // The glow is blurry anyway: work it out at half the usual size.
+    bloom.setSize(w * ratio * 0.5, h * ratio * 0.5);
     camera.aspect = w / h;
     // Pull the camera back a little on tall screens so the island fits.
     api.baseFov = w / h < 0.8 ? 58 : 42;
@@ -219,7 +236,19 @@ export function createScene(canvas) {
   let shakeScale = 1;
   function addShake(amount) { shake = Math.min(1.2, shake + amount * shakeScale); }
 
+  // Compile an object's shaders for the off-screen buffer the game draws into.
+  function precompile(obj) {
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(composer.readBuffer);
+    renderer.compile(obj, camera, scene);
+    renderer.setRenderTarget(prev);
+  }
+
+  renderer.shadowMap.autoUpdate = false;
+  let tick = 0;
   function render(dt) {
+    // Shadows are redrawn every other frame: half the cost, and too quick to notice.
+    if (tick++ % 2 === 0) renderer.shadowMap.needsUpdate = true;
     if (Math.abs(todTarget - tod) > 0.001) applyTime(tod < 0 ? todTarget : tod + (todTarget - tod) * Math.min(1, dt * 0.8));
     if (!api.manual) {
       controls.update();
@@ -237,9 +266,10 @@ export function createScene(canvas) {
   }
 
   Object.assign(api, {
-    renderer, scene, camera, controls, composer, render, frame, addShake, mobile, sun, setTimeOfDay, setQuality,
-    get timeOfDay() { return tod; }, get quality() { return quality; },
+    renderer, scene, camera, controls, composer, render, precompile, frame, addShake, mobile, sun, setTimeOfDay, setQuality,
     setShake(on) { shakeScale = on ? 1 : 0; },
   });
+  // Live values: Object.assign would copy only what they are right now.
+  Object.defineProperties(api, { timeOfDay: { get: () => Math.max(0, tod) }, quality: { get: () => quality } });
   return api;
 }

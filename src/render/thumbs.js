@@ -1,4 +1,5 @@
-// Renders small portrait images of towers and enemies for the UI, using the real models.
+// Renders small portrait images of towers, enemies and heroes for the UI, using the real models.
+// Runs in tools/bake-thumbs.mjs, not in the game.
 import * as THREE from 'three';
 import { buildTower, buildEnemy, buildHero } from './models.js';
 import { TOWER_ORDER } from '../game/data.js';
@@ -31,7 +32,7 @@ export function makeThumbnails() {
     cam.position.set(0, height * 0.75 + d * 0.32, d);
     cam.lookAt(0, height * 0.48, 0);
     renderer.render(scene, cam);
-    const url = canvas.toDataURL('image/png');
+    const url = canvas.toDataURL('image/webp', 0.9);
     scene.remove(obj);
     return url;
   }

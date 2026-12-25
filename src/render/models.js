@@ -2,9 +2,14 @@
 // creatures the packs don't cover (wolf and bat).
 import * as THREE from 'three';
 import { piece, mats, character, characterNode } from './assets.js';
+import { bake } from './bake.js';
 import { HEROES, RARITY } from '../game/heroes.js';
 
-const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85, ...o });
+function mat(color, o) {
+  const m = o ? new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85, ...o }) : new THREE.MeshLambertMaterial({ color, flatShading: true });
+  m.userData.flat = !o; // plain colour: can be merged with other plain colours
+  return m;
+}
 const glow = (color, emissive, intensity = 2.5) => new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: intensity * 0.55, flatShading: true, roughness: 0.3 });
 
 // Shared tower materials
@@ -80,19 +85,21 @@ export function buildTower(type, level, branch = null, ultimate = false) {
     head.position.y = lastBase + 0.16 * S;
     g.add(head);
     const wname = arrow ? 'weapon-ballista' : 'weapon-cannon', wmat = arrow ? mats.td : mats.cannon;
+    const rig = new THREE.Group(); // recoils as one piece
+    head.add(rig);
     if (br === 'b') {
       // Gatling and cluster towers carry a pair of smaller weapons.
       for (const side of [-1, 1]) {
         const w = piece(wname, wmat);
         w.scale.setScalar(S * 0.95);
         w.position.x = side * 0.42;
-        head.add(w);
+        rig.add(w);
       }
     } else {
       const w = piece(wname, wmat);
       w.scale.setScalar(S * (1.05 + L * 0.12));
       if (br === 'a') w.scale.z *= arrow ? 1.45 : 1.25;
-      head.add(w);
+      rig.add(w);
     }
     parts.head = head;
     parts.muzzle.position.set(0, (arrow ? 0.3 : 0.32) * S, (arrow ? 0.5 : 0.45) * S);
@@ -110,10 +117,14 @@ export function buildTower(type, level, branch = null, ultimate = false) {
     const orb = add(g, new THREE.OctahedronGeometry(freeze ? 0.55 : 0.36 + L * 0.06, 0).scale(1, freeze ? 2.2 : 1.6, 1), M.ice, 0, top + (freeze ? 1.0 : 0.75), 0, false);
     parts.orb = orb;
     const n = blizzard ? 9 : L + 2;
+    const swarm = new THREE.Group(); // the shards circle together
     for (let i = 0; i < n; i++) {
-      const sh = add(g, new THREE.OctahedronGeometry(blizzard ? 0.13 : 0.11, 0).scale(1, 1.8, 1), M.ice, 0, 0, 0, false);
-      parts.spinners.push({ obj: sh, orbit: { r: blizzard ? 1.25 + (i % 2) * 0.35 : 0.85, y: orb.position.y - 0.2 + (blizzard ? (i % 3) * 0.25 - 0.25 : 0), speed: blizzard ? 2.6 : 1.6, phase: (i / n) * Math.PI * 2 } });
+      const a = (i / n) * Math.PI * 2, r = blizzard ? 1.25 + (i % 2) * 0.35 : 0.85;
+      add(swarm, new THREE.OctahedronGeometry(blizzard ? 0.13 : 0.11, 0).scale(1, 1.8, 1), M.ice, Math.cos(a) * r, (blizzard ? (i % 3) * 0.25 - 0.25 : 0) + Math.sin(a) * 0.12, Math.sin(a) * r, false);
     }
+    g.add(swarm);
+    swarm.position.y = orb.position.y - 0.2;
+    parts.spinners.push({ obj: swarm, orbit: { y: orb.position.y - 0.2, speed: blizzard ? 2.6 : 1.6 } });
     if (freeze) {
       // A crown of ice spikes around the big crystal.
       for (let i = 0; i < 6; i++) {
@@ -163,7 +174,9 @@ export function buildTower(type, level, branch = null, ultimate = false) {
     g.add(head);
     const w = piece('weapon-catapult', mats.td);
     w.scale.setScalar(S * (1.15 + L * 0.13));
-    head.add(w);
+    const rig = new THREE.Group();
+    rig.add(w);
+    head.add(rig);
     parts.head = head;
     w.traverse((o) => { if (o.name === 'catapult') parts.arm = o; });
     parts.muzzle.position.set(0, 0.75 * S, -0.1 * S);
@@ -182,23 +195,28 @@ export function buildTower(type, level, branch = null, ultimate = false) {
     const orb = add(g, new THREE.IcosahedronGeometry(0.34 + L * 0.07, 1), M.lamp, 0, top + 0.3, 0, false);
     parts.orb = orb;
     // Light shutters circle the flame; the wealthy path carries coins instead.
-    const n = 3 + L;
+    const n = 3 + L, coin = br === 'b', r = 0.72 + L * 0.06;
+    const ringOf = new THREE.Group();
     for (let i = 0; i < n; i++) {
-      const coin = br === 'b';
-      const sh = coin ? add(g, new THREE.CylinderGeometry(0.17, 0.17, 0.05, 12).rotateX(Math.PI / 2), M.gold, 0, 0, 0, false)
-        : add(g, new THREE.BoxGeometry(0.1, 0.42, 0.04), M.gold, 0, 0, 0, false);
-      parts.spinners.push({ obj: sh, orbit: { r: 0.72 + L * 0.06, y: top + 0.3, speed: coin ? 1.1 : 0.9, phase: (i / n) * Math.PI * 2 } });
+      const a = (i / n) * Math.PI * 2;
+      const sh = add(ringOf, coin ? new THREE.CylinderGeometry(0.17, 0.17, 0.05, 12).rotateX(Math.PI / 2) : new THREE.BoxGeometry(0.1, 0.42, 0.04), M.gold, Math.cos(a) * r, Math.sin(a) * 0.12, Math.sin(a) * r, false);
+      sh.rotation.y = Math.PI / 2 - a;
     }
+    g.add(ringOf);
+    ringOf.position.y = top + 0.3;
+    parts.spinners.push({ obj: ringOf, orbit: { y: top + 0.3, speed: coin ? 1.1 : 0.9 } });
     parts.muzzle.position.copy(orb.position);
     g.add(parts.muzzle);
   }
 
   if (ultimate) addCrown(g, parts, type);
+  bake(g, [parts.head, parts.head && parts.head.children[0], parts.arm, parts.muzzle, parts.orb, parts.lensHead, ...parts.spinners.map((sp) => sp.obj)], `tower:${type}:${L}:${br}:${ultimate}`);
   return parts;
 }
 
 // Tier 4: a floating golden crown and a glowing halo mark the tower's final form.
 const ULT_COLOR = { arrow: '#ffd76a', cannon: '#ff8a3a', frost: '#8fe9ff', arcane: '#e08aff', mortar: '#a6e86a', beacon: '#ffe08a' };
+const ultMat = {}; // type -> { gem, halo }, shared by every tower of that type
 function addCrown(g, parts, type) {
   const box = new THREE.Box3().setFromObject(g);
   const top = box.max.y;
@@ -210,10 +228,10 @@ function addCrown(g, parts, type) {
     const a = (i / 8) * Math.PI * 2;
     add(crown, new THREE.ConeGeometry(0.08, i % 2 ? 0.22 : 0.34, 4), M.gold, Math.cos(a) * 0.4, 0.18 + (i % 2 ? 0 : 0.06), Math.sin(a) * 0.4, false);
   }
-  const gem = glow('#ffffff', ULT_COLOR[type], 3.2);
-  add(crown, new THREE.OctahedronGeometry(0.13, 0), gem, 0, 0.05, 0, false);
+  const um = ultMat[type] ||= { gem: glow('#ffffff', ULT_COLOR[type], 3.2), halo: glow('#ffffff', ULT_COLOR[type], 2.6) };
+  add(crown, new THREE.OctahedronGeometry(0.13, 0), um.gem, 0, 0.05, 0, false);
   g.add(crown);
-  const halo = add(g, new THREE.TorusGeometry(1.15, 0.05, 6, 40).rotateX(Math.PI / 2), glow('#ffffff', ULT_COLOR[type], 2.6), 0, 0.25, 0, false);
+  const halo = add(g, new THREE.TorusGeometry(1.15, 0.05, 6, 40).rotateX(Math.PI / 2), um.halo, 0, 0.25, 0, false);
   parts.spinners.push({ obj: crown, bob: { y: crown.position.y, speed: 2 } });
   parts.spinners.push({ obj: halo, pulse: true });
   g.scale.setScalar(1.06);
@@ -246,9 +264,8 @@ export function animateTower(parts, tower, time, dt) {
   }
   for (const sp of parts.spinners) {
     if (sp.orbit) {
-      const a = time * sp.orbit.speed + sp.orbit.phase;
-      sp.obj.position.set(Math.cos(a) * sp.orbit.r, sp.orbit.y + Math.sin(time * 3 + sp.orbit.phase) * 0.15, Math.sin(a) * sp.orbit.r);
-      sp.obj.rotation.y += dt * 3;
+      sp.obj.rotation.y = -time * sp.orbit.speed;
+      sp.obj.position.y = sp.orbit.y + Math.sin(time * 3) * 0.12;
     } else if (sp.tumble) {
       sp.obj.rotation.x = time * sp.tumble;
       sp.obj.rotation.y = time * sp.tumble * 0.7;
@@ -266,8 +283,9 @@ export function animateTower(parts, tower, time, dt) {
 
 // ---------------- Enemies ----------------
 
+const eyeMat = {};
 function eyes(parent, color, y, z, spread, size = 0.06) {
-  const m = glow(color, color, 3);
+  const m = eyeMat[color] ||= glow(color, color, 3);
   add(parent, new THREE.SphereGeometry(size, 6, 4), m, -spread, y, z, false);
   add(parent, new THREE.SphereGeometry(size, 6, 4), m, spread, y, z, false);
 }
@@ -293,9 +311,9 @@ function buildCharacter(type) {
   const g = new THREE.Group();
   const body = new THREE.Group();
   g.add(body);
-  const material = mats.chars.clone();
+  const material = def.gold ? new THREE.MeshStandardMaterial({ map: mats.chars.map, metalness: 0.75, roughness: 0.28 }) : mats.chars.clone();
   material.color.set(def.tint);
-  if (def.gold) { material.metalness = 0.75; material.roughness = 0.28; material.emissive.set('#6a4300'); material.emissiveIntensity = 1; }
+  if (def.gold) { material.emissive.set('#6a4300'); material.emissiveIntensity = 1; }
   material.userData.baseEmissive = material.emissive.clone();
   material.userData.baseIntensity = material.emissiveIntensity;
   const c = character(def.file, material);
@@ -319,11 +337,13 @@ function buildCharacter(type) {
     wings.push({ aura });
     const crown = new THREE.Group();
     crown.position.y = def.height * 0.98;
+    const flameTip = glow('#ffd0d0', '#ff2a3a', 3);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      add(crown, new THREE.ConeGeometry(0.09, 0.5, 4), glow('#ffd0d0', '#ff2a3a', 3), Math.cos(a) * 0.36, 0.2, Math.sin(a) * 0.36, false);
+      add(crown, new THREE.ConeGeometry(0.09, 0.5, 4), flameTip, Math.cos(a) * 0.36, 0.2, Math.sin(a) * 0.36, false);
     }
     body.add(crown);
+    bake(crown, [], 'crown:overlord');
     wings.push({ bob: crown });
   }
   if (type === 'king') {
@@ -351,6 +371,7 @@ function buildCharacter(type) {
     wings.push({ bob: add(body, new THREE.OctahedronGeometry(0.11, 0), glow('#e2d4ff', '#8a5cff', 3), 0, def.height + 0.22, 0, false) });
   }
   if (def.gold) wings.push({ sparkle: true });
+  for (const w of wings) if (w.bob) w.y = w.bob.position.y;
   return { group: g, body, legs: [], wings, mats: [material], height: def.height, mixer: c.mixer, actions: c.actions };
 }
 
@@ -441,10 +462,12 @@ export function buildEnemy(type) {
     height = 0.8;
   }
 
+  bake(g, [body, ...legs, ...wings.flatMap((w) => [w.pivot, w.spin, w.escort])], `enemy:${type}`);
+
   // Collect materials for hit flash / slow tint (clone so each enemy flashes alone).
   const mats = [];
   g.traverse((o) => {
-    if (o.isMesh && o.material.isMeshStandardMaterial) {
+    if (o.isMesh && o.material.emissive) {
       o.material = o.material.clone();
       o.material.userData.baseEmissive = o.material.emissive.clone();
       o.material.userData.baseIntensity = o.material.emissiveIntensity;
@@ -453,6 +476,22 @@ export function buildEnemy(type) {
   });
 
   return { group: g, body, legs, wings, mats, height };
+}
+
+// Put a used enemy model back to how buildEnemy made it, so it can walk out of the portal again.
+export function resetEnemy(m) {
+  m.group.visible = true;
+  m.group.rotation.set(0, 0, 0);
+  m.body.position.set(0, 0, 0);
+  m.body.rotation.set(0, 0, 0);
+  m.body.scale.setScalar(1);
+  for (const mt of m.mats) { mt.emissive.copy(mt.userData.baseEmissive); mt.emissiveIntensity = mt.userData.baseIntensity; }
+  if (m.mixer) {
+    m.mixer.stopAllAction();
+    const walk = m.actions.walk.reset();
+    walk.setEffectiveWeight(1).play();
+    walk.time = Math.random() * walk.getClip().duration;
+  }
 }
 
 const tint = new THREE.Color();
@@ -471,7 +510,7 @@ export function animateEnemy(m, e, time, dt, scale) {
     m.mixer.update(dt);
     for (const w of m.wings) {
       if (w.aura) { w.aura.rotation.y = time; w.aura.material.opacity = 0.4 + Math.sin(time * 3) * 0.15; }
-      if (w.bob) { w.bob.position.y += Math.sin(time * 3 + e.id) * 0.003; w.bob.rotation.y += dt * 2; }
+      if (w.bob) { w.bob.position.y = w.y + Math.sin(time * 3 + e.id) * 0.06; w.bob.rotation.y += dt * 2; }
       if (w.blink) w.blink.visible = Math.sin(time * 10) > 0;
     }
   } else if (e.type === 'slime' || e.type === 'slimelet') {

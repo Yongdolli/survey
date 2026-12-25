@@ -1,6 +1,7 @@
 // Keeps the 3D scene in step with the game simulation and turns game events into effects.
 import * as THREE from 'three';
-import { buildTower, animateTower, buildEnemy, animateEnemy, buildScaffold, buildHero, animateHero, heroCheer } from './models.js';
+import { bake } from './bake.js';
+import { buildTower, animateTower, buildEnemy, resetEnemy, animateEnemy, buildScaffold, buildHero, animateHero, heroCheer } from './models.js';
 import { TOWERS, TILE } from '../game/data.js';
 import { tileToWorld } from '../game/map.js';
 
@@ -292,8 +293,21 @@ export function createView(ctx, island, fx, audio) {
   }
 
   // ---- Enemies ----
+  // Fallen enemies' models are kept and reused, so a big wave doesn't build hundreds of them.
+  const spare = {};
+  function release(o, type) {
+    scene.remove(o.m.group);
+    if (o.elite) { o.elite.crown.removeFromParent(); o.elite.ring.removeFromParent(); o.m.wings.pop(); o.elite = null; }
+    const list = spare[type] ||= [];
+    if (list.length < 40) list.push(o.m); else for (const mt of o.m.mats) mt.dispose();
+  }
+  const crownGold = new THREE.MeshStandardMaterial({ color: '#ffd34a', emissive: '#ffb000', emissiveIntensity: 1.4, metalness: 0.6, roughness: 0.3, flatShading: true });
+  const eliteRingGeo = new THREE.RingGeometry(0.5, 0.68, 24).rotateX(-Math.PI / 2);
+  const eliteRingMat = {};
   function addEnemy(e) {
-    const m = buildEnemy(e.type);
+    let m = spare[e.type] && spare[e.type].pop();
+    if (m) resetEnemy(m); else m = buildEnemy(e.type);
+    let elite = null;
     scene.add(m.group);
     m.group.position.set(e.pos.x, e.pos.y, e.pos.z);
     m.group.rotation.y = Math.atan2(e.dir.x, e.dir.z);
@@ -302,23 +316,24 @@ export function createView(ctx, island, fx, audio) {
       // Elites wear a small gold crown and stand on a ring in their trait's colour.
       scale *= e.size / e.def.size;
       const crown = new THREE.Group();
-      const gold = new THREE.MeshStandardMaterial({ color: '#ffd34a', emissive: '#ffb000', emissiveIntensity: 1.4, metalness: 0.6, roughness: 0.3, flatShading: true });
       for (let i = 0; i < 5; i++) {
         const a = (i / 5) * Math.PI * 2;
-        const sp = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.2, 4), gold);
+        const sp = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.2, 4), crownGold);
         sp.position.set(Math.cos(a) * 0.16, 0.1, Math.sin(a) * 0.16);
         crown.add(sp);
       }
-      const band = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.035, 4, 12).rotateX(Math.PI / 2), gold);
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.035, 4, 12).rotateX(Math.PI / 2), crownGold);
       crown.add(band);
+      bake(crown, [], 'crown:elite');
       crown.position.y = m.height + 0.12;
       m.body.add(crown);
-      const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.68, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(TRAIT_COLOR[e.elite]).multiplyScalar(1.8), transparent: true, opacity: 0.7, depthWrite: false }));
+      const ring = new THREE.Mesh(eliteRingGeo, eliteRingMat[e.elite] ||= new THREE.MeshBasicMaterial({ color: new THREE.Color(TRAIT_COLOR[e.elite]).multiplyScalar(1.8), transparent: true, opacity: 0.7, depthWrite: false }));
       ring.position.y = 0.07;
       m.group.add(ring);
       m.wings.push({ aura: ring });
+      elite = { crown, ring };
     }
-    const o = { m, spawnT: 0, scale, lastHp: e.hp, acc: 0, accT: 0 };
+    const o = { m, elite, type: e.type, spawnT: 0, scale, lastHp: e.hp, acc: 0, accT: 0 };
     enemies.set(e.id, o);
     return o;
   }
@@ -327,7 +342,7 @@ export function createView(ctx, island, fx, audio) {
   const bubbleGeo = new THREE.IcosahedronGeometry(1, 2);
   function bubbleFor(o) {
     if (!o.bubble) {
-      o.bubble = new THREE.Mesh(bubbleGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.4, 2.2), transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false }));
+      o.bubble = new THREE.Mesh(bubbleGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(0.2, 0.6, 1.0), transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false }));
       o.bubble.renderOrder = 7;
       scene.add(o.bubble);
     }
@@ -338,8 +353,7 @@ export function createView(ctx, island, fx, audio) {
     const o = enemies.get(e.id);
     if (!o) return;
     if (o.bubble) { scene.remove(o.bubble); o.bubble.material.dispose(); }
-    scene.remove(o.m.group);
-    for (const mt of o.m.mats) mt.dispose();
+    release(o, o.type);
     enemies.delete(e.id);
   }
 
@@ -367,8 +381,7 @@ export function createView(ctx, island, fx, audio) {
       d.o.m.mixer.update(dt);
       if (d.t > 0.8) d.o.m.group.position.y -= dt * 2.5;
       if (d.t > 1.4) {
-        scene.remove(d.o.m.group);
-        for (const mt of d.o.m.mats) mt.dispose();
+        release(d.o, d.o.type);
         dying.splice(i, 1);
       }
     }
@@ -857,7 +870,7 @@ export function createView(ctx, island, fx, audio) {
     for (const [, o] of towers) scene.remove(o.holder);
     towers.clear();
     for (const [id] of enemies) removeEnemy({ id });
-    for (const d of dying) { scene.remove(d.o.m.group); for (const mt of d.o.m.mats) mt.dispose(); }
+    for (const d of dying) release(d.o, d.o.type);
     dying.length = 0;
     fx.clear();
     dropHero();
@@ -872,7 +885,22 @@ export function createView(ctx, island, fx, audio) {
     if (g) rebuildRoute(g.board);
   }
 
+  // Build one of each model and compile its shaders ahead of time, a little per call, so nothing
+  // stutters the first time it appears. Returns false once everything is ready.
+  const warmList = [...Object.keys(ENEMY_SCALE).map((t) => ['enemy', t]), ...Object.keys(TOWERS).flatMap((t) => [['tower', t, 0], ['tower', t, 2, 'a', true], ['tower', t, 2, 'b', true]])];
+  function warmNext() {
+    const w = warmList.shift();
+    if (!w) return false;
+    if (w[0] === 'enemy') {
+      const m = buildEnemy(w[1]);
+      ctx.precompile(m.group);
+      (spare[w[1]] ||= []).push(m);
+    } else ctx.precompile(buildTower(...w.slice(1)).group);
+    return true;
+  }
+
   return {
+    warmNext,
     update, attach, setPlacement, setSelected,
     towerObject: (t) => towers.get(t.id),
     heroObject: () => hero,

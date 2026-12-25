@@ -41,9 +41,10 @@ class Particles {
   spawn(o) {
     if (this.n >= this.cap) return;
     const i = this.n++;
-    this.pos.set([o.x, o.y, o.z], i * 3);
-    this.vel.set([o.vx || 0, o.vy || 0, o.vz || 0], i * 3);
-    this.col.set([o.r, o.g, o.b, o.a ?? 1], i * 4);
+    const v = i * 3, c = i * 4;
+    this.pos[v] = o.x; this.pos[v + 1] = o.y; this.pos[v + 2] = o.z;
+    this.vel[v] = o.vx || 0; this.vel[v + 1] = o.vy || 0; this.vel[v + 2] = o.vz || 0;
+    this.col[c] = o.r; this.col[c + 1] = o.g; this.col[c + 2] = o.b; this.col[c + 3] = o.a ?? 1;
     this.baseAlpha[i] = o.a ?? 1;
     this.baseSize[i] = o.size;
     this.size[i] = o.size;
@@ -67,7 +68,10 @@ class Particles {
       this.size[i] = this.baseSize[i] * (1 + this.grow[i] * (1 - t));
       i++;
     }
-    this.aPos.needsUpdate = this.aCol.needsUpdate = this.aSize.needsUpdate = true;
+    this.points.visible = this.n > 0;
+    if (!this.n) return;
+    // Send only the live particles to the GPU.
+    for (const a of [this.aPos, this.aCol, this.aSize]) { a.clearUpdateRanges(); a.addUpdateRange(0, this.n * a.itemSize); a.needsUpdate = true; }
     this.points.geometry.setDrawRange(0, this.n);
   }
 
@@ -81,7 +85,14 @@ class Particles {
   }
 }
 
-const C = (hex, k = 1) => { const c = new THREE.Color(hex); return { r: c.r * k, g: c.g * k, b: c.b * k }; };
+// Colours are asked for many times a frame, so each one is worked out once.
+const colors = new Map();
+const C = (hex, k = 1) => {
+  const id = hex + k;
+  let c = colors.get(id);
+  if (!c) { const t = new THREE.Color(hex); colors.set(id, c = Object.freeze({ r: t.r * k, g: t.g * k, b: t.b * k })); }
+  return c;
+};
 
 export function createEffects(scene, camera, renderer, overlay) {
   const glowP = new Particles(scene, 4000, true);
@@ -89,6 +100,9 @@ export function createEffects(scene, camera, renderer, overlay) {
   const rand = (a = 1) => (Math.random() - 0.5) * 2 * a;
 
   function burst(sys, p, n, o) {
+    // When the air is already full of sparks, add fewer: piles of glow turn the screen white
+    // and are the most expensive thing to draw.
+    n = Math.ceil(n * Math.max(0.2, 1 - sys.n / 700));
     for (let i = 0; i < n; i++) {
       const sp = o.speed * (0.4 + Math.random() * 0.6);
       const th = Math.random() * Math.PI * 2;
@@ -160,25 +174,34 @@ export function createEffects(scene, camera, renderer, overlay) {
   const rockGeo = geometry('weapon-ammo-boulder').clone().scale(2.9, 2.9, 2.9);
   const boltGeo = new THREE.OctahedronGeometry(0.22, 0).scale(1, 2.2, 1);
   const boltMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 2.6, 3.2) });
-  function addProjectile(p) {
-    const m = p.bolt ? new THREE.Mesh(boltGeo, boltMat) : new THREE.Mesh(p.kind === 'arrow' ? arrowGeo : p.rock ? rockGeo : shellGeo, p.kind === 'arrow' ? arrowMat : shellMat);
-    m.castShadow = true;
-    m.position.set(p.pos.x, p.pos.y, p.pos.z);
+  // One instanced mesh per kind of shot.
+  const SHOTS = 300;
+  const shots = {};
+  for (const [k, geo, mt] of [['bolt', boltGeo, boltMat], ['arrow', arrowGeo, arrowMat], ['rock', rockGeo, shellMat], ['shell', shellGeo, shellMat]]) {
+    const m = new THREE.InstancedMesh(geo, mt, SHOTS);
+    m.castShadow = true; m.frustumCulled = false; m.count = 0;
     scene.add(m);
-    projMeshes.set(p.id, { m, p, last: m.position.clone() });
+    shots[k] = m;
   }
+  const one = new THREE.Vector3(1, 1, 1);
+  function addProjectile(p) {
+    const at = new THREE.Vector3(p.pos.x, p.pos.y, p.pos.z);
+    projMeshes.set(p.id, { m: { position: at, quaternion: new THREE.Quaternion() }, kind: p.bolt ? 'bolt' : p.kind === 'arrow' ? 'arrow' : p.rock ? 'rock' : 'shell', last: at.clone(), seen: 0 });
+  }
+  let shotTick = 0;
   function syncProjectiles(list) {
-    const alive = new Set(list.map((p) => p.id));
-    for (const [id, o] of projMeshes) {
-      if (!alive.has(id)) { scene.remove(o.m); projMeshes.delete(id); }
-    }
+    shotTick++;
+    for (const k in shots) shots[k].count = 0;
     for (const p of list) {
       const o = projMeshes.get(p.id);
       if (!o) continue;
+      o.seen = shotTick;
       o.last.copy(o.m.position);
       o.m.position.set(p.pos.x, p.pos.y, p.pos.z);
       tv.subVectors(o.m.position, o.last);
       if (tv.lengthSq() > 1e-6) o.m.quaternion.setFromUnitVectors(up, tv.normalize());
+      const im = shots[o.kind];
+      if (im.count < SHOTS) im.setMatrixAt(im.count++, tmpM.compose(o.m.position, o.m.quaternion, one));
       if (p.kind === 'shell' && Math.random() < 0.7) {
         softP.spawn({ x: p.pos.x, y: p.pos.y, z: p.pos.z, vx: rand(0.3), vy: 0.4, vz: rand(0.3), ...C('#d9d4cc'), a: 0.5, size: 0.35, life: 0.5, drag: 1, grow: 1.5 });
       } else if (p.bolt) {
@@ -192,6 +215,8 @@ export function createEffects(scene, camera, renderer, overlay) {
         }
       }
     }
+    for (const [id, o] of projMeshes) if (o.seen !== shotTick) projMeshes.delete(id);
+    for (const k in shots) if ((shots[k].visible = shots[k].count > 0)) shots[k].instanceMatrix.needsUpdate = true;
   }
 
   // ---- Meteors ----
@@ -218,7 +243,9 @@ export function createEffects(scene, camera, renderer, overlay) {
     texts.push({ el, p: new THREE.Vector3(p.x, p.y, p.z), life: 1.1, max: 1.1 });
   }
 
+  let ovW = 1, ovH = 1; // read once per resize: asking the page every frame forces a layout
   function resize() {
+    ovW = overlay.clientWidth; ovH = overlay.clientHeight;
     const h = renderer.domElement.height;
     const s = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     glowP.mat.uniforms.scale.value = s;
@@ -262,8 +289,9 @@ export function createEffects(scene, camera, renderer, overlay) {
       bolts.setMatrixAt(n++, tmpM.compose(tv, tq, ts));
     }
     bolts.count = n;
-    bolts.instanceMatrix.needsUpdate = true;
-    if (bolts.instanceColor) bolts.instanceColor.needsUpdate = true;
+    bolts.visible = n > 0;
+    if (n) bolts.instanceMatrix.needsUpdate = true;
+    if (n && bolts.instanceColor) bolts.instanceColor.needsUpdate = true;
 
     for (let i = meteors.length - 1; i >= 0; i--) {
       const o = meteors[i];
@@ -287,7 +315,7 @@ export function createEffects(scene, camera, renderer, overlay) {
       t.life -= dt;
       t.p.y += dt * 1.6;
       tp.copy(t.p).project(camera);
-      const x = (tp.x * 0.5 + 0.5) * overlay.clientWidth, y = (-tp.y * 0.5 + 0.5) * overlay.clientHeight;
+      const x = (tp.x * 0.5 + 0.5) * ovW, y = (-tp.y * 0.5 + 0.5) * ovH;
       t.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
       t.el.style.opacity = Math.min(1, t.life / t.max * 2.5);
       if (t.life <= 0 || tp.z > 1) { t.el.remove(); texts.splice(i, 1); }
@@ -295,8 +323,8 @@ export function createEffects(scene, camera, renderer, overlay) {
   }
 
   function clear() {
-    for (const [, o] of projMeshes) scene.remove(o.m);
     projMeshes.clear();
+    for (const k in shots) { shots[k].count = 0; shots[k].visible = false; }
     for (const r of rings) scene.remove(r.m);
     rings.length = 0;
     segs.length = 0;
@@ -307,5 +335,5 @@ export function createEffects(scene, camera, renderer, overlay) {
     glowP.n = softP.n = 0;
   }
 
-  return { glowP, softP, burst, ring, lightning, beam, glowSpark, addProjectile, syncProjectiles, meteor, floatText, update, clear, C, rand };
+  return { resize, glowP, softP, burst, ring, lightning, beam, glowSpark, addProjectile, syncProjectiles, meteor, floatText, update, clear, C, rand };
 }
