@@ -46,7 +46,19 @@ function skinnedHull(geo) {
   return h;
 }
 
-const CLIP = { die: /die|death/i, run: /run|walk/i, dash: /dash|roll|run/i, charge: /charge|run/i, shoot: /shoot|attack|throw/i, cast: /cast|spell|attack/i, swing: /swing|melee|attack/i, wind: /wind|charge|attack/i, cheer: /cheer|victory|dance|win/i, idle: /idle/i, stun: /stun|idle/i };
+// clip names to look for, best match first
+const CLIP = {
+  idle: [/idle/i], run: [/run|walk/i], dash: [/dash|roll/i, /run/i], charge: [/charge|dash/i, /run/i],
+  shoot: [/shoot|attack|throw/i], swing: [/swing|melee|attack/i], cast: [/cast|spell/i, /attack/i], wind: [/wind|charge/i, /attack/i],
+  ult: [/ult/i, /attack/i], cheer: [/cheer|victory|dance|win/i, /ult/i], stun: [/stun|hit/i, /idle/i], die: [/die|death/i],
+};
+const findClip = (clips, mode) => {
+  for (const re of CLIP[mode] || CLIP.idle) {
+    const c = clips.find((x) => re.test(x.name));
+    if (c) return c;
+  }
+  return null;
+};
 
 export class CustomModel {
   constructor(name) {
@@ -79,6 +91,8 @@ export class CustomModel {
       o.material = Array.isArray(o.material) ? o.material.map(convert) : convert(o.material);
       o.castShadow = true;
       o.frustumCulled = false;
+      // no ink round face decals: a thin smile would turn into a moustache
+      if (/face/i.test(o.name) || /face/i.test(o.parent?.name || '')) continue;
       if (o.isSkinnedMesh) {
         const ink = new THREE.SkinnedMesh(skinnedHull(o.geometry), outlineMat());
         ink.frustumCulled = false;
@@ -97,7 +111,7 @@ export class CustomModel {
   face() {}
 
   play(mode) {
-    const clip = this.clips.find((c) => (CLIP[mode] || CLIP.idle).test(c.name)) || (mode === 'die' ? null : this.clips.find((c) => CLIP.idle.test(c.name)) || this.clips[0]);
+    const clip = findClip(this.clips, mode) || (mode === 'die' ? null : findClip(this.clips, 'idle') || this.clips[0]);
     if (!clip || clip === this.clip) return !!clip;
     const next = this.mixer.clipAction(clip).reset();
     next.setLoop(mode === 'die' ? THREE.LoopOnce : THREE.LoopRepeat);

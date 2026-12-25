@@ -221,7 +221,7 @@ function tell(id, lines) {
   if (window.__sh.nostory || meta.seen[id]) return;
   meta.seen[id] = true;
   save(meta);
-  scenes.push({ lines });
+  scenes.push({ lines, scenic: id === 'prologue' || id.startsWith('end_') });
 }
 
 function playScene() {
@@ -229,7 +229,7 @@ function playScene() {
   mode = 'story';
   stick.active = false; stick.id = null; stick.x = stick.y = 0; stickEl.classList.add('hidden');
   const g = game;
-  const run = sc.cut ? talk.boss(sc.cut) : talk.play(sc.lines, g.hero.id);
+  const run = sc.cut ? talk.boss(sc.cut) : talk.play(sc.lines, g.hero.id, sc.scenic);
   run.then(() => {
     if (game !== g || mode !== 'story') return;
     mode = 'play';

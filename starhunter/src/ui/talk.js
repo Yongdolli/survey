@@ -2,6 +2,7 @@
 import { SPEAKERS } from '../game/story.js';
 import { HEROES, BOSSES } from '../game/data.js';
 import { portrait } from '../render/portraits.js';
+import keyart from '../assets/keyart.webp?inline';
 
 const $ = (id) => document.getElementById(id);
 
@@ -66,9 +67,11 @@ export function createTalk(sfx) {
     get open() { return !!lines || !!cutDone; },
     next: () => next() || endCut(),
     skip: () => { if (lines) close(); else endCut(); },
-    play(script, hero) {
+    // scenic: the tower painting behind the opening and the endings
+    play(script, hero, scenic = false) {
       return new Promise((resolve) => {
         lines = script; heroId = hero; i = 0; done = resolve; openedAt = performance.now();
+        root.style.backgroundImage = scenic ? `linear-gradient(180deg, transparent 55%, rgba(8, 14, 30, 0.55)), url("${keyart}")` : '';
         root.classList.remove('hidden');
         show();
       });
