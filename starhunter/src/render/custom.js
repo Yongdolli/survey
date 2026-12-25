@@ -11,6 +11,8 @@ import { toon, outlineMat, hull } from './toon.js';
 const FILES = import.meta.glob('../assets/models/*.glb', { eager: true, query: '?inline', import: 'default' });
 const FLIERS = new Set(['bat', 'wisp', 'ghost', 'imp', 'byeol']);
 const models = new Map();
+// slimmer drop-ins stand taller than the built-in figures so they read as well from above
+const TALL = { ria: 1.3 };
 
 export async function loadCustom() {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -21,8 +23,8 @@ export async function loadCustom() {
       gltf.scene.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(gltf.scene);
       const size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
-      // one unit tall (wide shapes are held to 1.8 across), feet on the ground, centred
-      const scale = Math.min(1 / size.y, 1.8 / Math.max(size.x, size.z));
+      // one unit tall unless TALL says otherwise (wide shapes are held to 1.8 across), feet on the ground, centred
+      const scale = Math.min((TALL[name] || 1) / size.y, 1.8 / Math.max(size.x, size.z));
       models.set(name, { scene: gltf.scene, clips: gltf.animations, scale, offset: new THREE.Vector3(-mid.x, -box.min.y, -mid.z) });
     } catch (err) {
       console.warn(`custom model ${name} could not be read`, err);
@@ -78,11 +80,14 @@ export class CustomModel {
     this.faceMat = null;
     const seen = new Map(), meshes = [];
     copy.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    // detailed painted models take only a hairline, or the ink buries the eyes and hair strands
+    const width = meshes.some((o) => [o.material].flat().some((m) => m.map)) ? 0.006 : undefined;
     for (const o of meshes) {
       const convert = (src) => {
         let m = seen.get(src);
         if (!m) {
           m = toon({ map: src.map || null, color: src.color?.clone() || '#ffffff', vertexColors: !!o.geometry.attributes.color, side: src.side, transparent: src.transparent, alphaTest: src.alphaTest });
+          if (src.map) m.color.multiplyScalar(1.3); // painted textures carry their own shade; lift them
           seen.set(src, m);
           this.mats.push(m);
         }
@@ -94,11 +99,11 @@ export class CustomModel {
       // no ink round face decals: a thin smile would turn into a moustache
       if (/face/i.test(o.name) || /face/i.test(o.parent?.name || '')) continue;
       if (o.isSkinnedMesh) {
-        const ink = new THREE.SkinnedMesh(skinnedHull(o.geometry), outlineMat());
+        const ink = new THREE.SkinnedMesh(skinnedHull(o.geometry), outlineMat(width));
         ink.frustumCulled = false;
         o.add(ink);
         ink.bind(o.skeleton, o.bindMatrix);
-      } else o.add(new THREE.Mesh(hull(o.geometry), outlineMat()));
+      } else o.add(new THREE.Mesh(hull(o.geometry), outlineMat(width)));
     }
     this.lift = FLIERS.has(name) ? 0.5 : 0;
     this.clips = def.clips;

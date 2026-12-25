@@ -48,7 +48,7 @@ npm run bot        # 봇이 판을 돌려 보고 도달한 방을 알려 준다 
 - `src/render/`: three.js 장면. `view.js`가 게임 상태를 읽고 사건을 효과로 바꾼다.
 - `src/ui/`, `src/audio.js`, `src/meta.js`: HUD와 화면(`talk.js`는 대사와 컷인), 합성 사운드, 저장.
 
-게임 속 3D 영웅, 적, 보스는 모두 코드로 만든 것이다 (`src/render/chibi.js`, `creatures.js`). 초상화와 대표 일러스트(`src/assets/art/`, `keyart.webp`)는 ChatGPT로 생성했다. 지형 소품은 [Kenney](https://www.kenney.nl)의 CC0 에셋이다 (`src/assets/kenney/*/License.txt`). 소리는 모두 코드로 합성한다.
+게임 속 3D 영웅, 적, 보스는 코드로 만든 것이다 (`src/render/chibi.js`, `creatures.js`). 리아만 로컬 AI(Qwen Image 2.1 + Pixal3D)로 만든 모델(`src/assets/models/ria.glb`, 원본은 `chatgpt-assets` 브랜치)을 쓴다. 초상화와 대표 일러스트(`src/assets/art/`, `keyart.webp`)는 ChatGPT로 생성했다. 지형 소품은 [Kenney](https://www.kenney.nl)의 CC0 에셋이다 (`src/assets/kenney/*/License.txt`). 소리는 모두 코드로 합성한다.
 
 ## 그림과 3D 모델 바꾸기
 
